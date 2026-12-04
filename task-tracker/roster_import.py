@@ -256,8 +256,8 @@ def run_import(weeks=8, dry_run=False, force=False, year=None, today=None,
             if ignored:
                 # One quiet line: these are expected, and burying a real problem in
                 # them is how Piotr went a month without a roster.
-                warnings.append("%s: ignored legend headings (%s)"
-                                % (y, ", ".join(sorted(set(ignored))[:8])))
+                warnings.append("%s: deliberately ignored sheet columns (%s)"
+                                % (y, ", ".join(norm(x) for x in sorted(set(ignored))[:8])))
             for u in unknown[:10]:
                 warnings.append("%s: sheet column '%s' matches no column in the app - "
                                 "NOBODY RECEIVES THOSE SHIFTS" % (y, u))
