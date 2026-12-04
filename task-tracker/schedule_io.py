@@ -60,6 +60,12 @@ def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
         for c, cell in enumerate(row):
             if c >= len(columns):
                 break
+            # Off the roster: no new shifts, ever. This flag used to be display-only,
+            # so leavers kept receiving fresh shifts from the master for months after
+            # they were marked - Bartek was still being given shifts into 31 December.
+            # Their existing cells are left exactly as they are.
+            if columns[c].get("retired"):
+                continue
             pos = columns[c]["position"]
             text = (cell.get("text") or "").strip()[:64]
             color = (cell.get("color") or "").strip().lower()

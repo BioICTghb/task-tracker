@@ -56,7 +56,7 @@
   <div class="table-responsive mt-2">
     <table class="table table-sm align-middle">
       <thead class="table-light">
-        <tr><th>#</th><th>Name in the grid</th><th>Sends shifts to</th><th>Retired</th><th></th></tr>
+        <tr><th>#</th><th>Name in the grid</th><th>Sends shifts to</th><th>Off roster</th><th></th></tr>
       </thead>
       <tbody>
         {# A <form> cannot wrap <td>s - the browser hoists it out of the table - so
@@ -107,7 +107,9 @@
     The name here must match the spreadsheet's column heading — that is how the import
     finds it. Columns are never renumbered and only the last one can be removed, because
     the stored shifts are keyed on column number. To take someone off the roster, tick
-    <strong>Retired</strong>: the column and its history stay.
+    <strong>Off roster</strong>: the column and its history stay, and the import stops
+    writing new shifts to it. It does not mean the person has left — use it for anyone
+    who simply isn't scheduled here any more.
   </p>
 </details>
 

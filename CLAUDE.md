@@ -138,6 +138,18 @@ not affect the live site.
   added at the end only, and only the last one can be deleted (with its cells). Take someone
   off the roster with `retired` instead — the column and its history stay, greyed, and it
   drops out of "who's on shift". One account per column (relinking clears the other).
+  **`retired` means off the roster, not "left the company", and it stops the import** —
+  `apply_week()` skips those columns entirely, writing no new shifts and touching no
+  existing cell. It was display-only at first, so leavers kept being handed fresh shifts
+  from the master for months (Bartek was still receiving them into 31 December). The UI
+  calls it **Off roster** for that reason: it is also the right flag for a current
+  employee who simply isn't scheduled here.
+  A column's `label` is both the human name *and* the key matched against the
+  spreadsheet, and it is **not** tied to the account's `display_name` — "Bartek Berendt"
+  in the grid never linked itself to the "Bartosz B" account. So a rostered, linked column
+  that matches **no** readable sheet raises a loud by-name warning (`NOBODY IS SENDING
+  SHIFTS TO: …`); missing from *one* year is normal (a joiner is only in next year's file)
+  and goes in `detail`, not the warnings.
 - **Schedule week** is **Mon–Sun** (`SCHEDULE_ROWS = 7`); everything derives from that
   constant, including the grid rows, `/api/my-schedule`, and the save validation, so
   don't hard-code 5 or 7 anywhere. Weeks saved before weekends existed simply have no

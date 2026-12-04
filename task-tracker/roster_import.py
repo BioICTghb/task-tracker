@@ -218,6 +218,7 @@ def run_import(weeks=8, dry_run=False, force=False, year=None, today=None,
         # New Year still gets both halves.
         years = sorted({(year or d.year) for d in window})
         sheets = {}
+        matched_any = set()
         for y in years:
             try:
                 data, unc = fetch_workbook(cfg, y)
@@ -260,9 +261,15 @@ def run_import(weeks=8, dry_run=False, force=False, year=None, today=None,
             for u in unknown[:10]:
                 warnings.append("%s: sheet column '%s' matches no column in the app - "
                                 "NOBODY RECEIVES THOSE SHIFTS" % (y, u))
-            for lbl in labels:
-                if norm(lbl) not in set(found.values()):
-                    warnings.append("%s: column '%s' is not in the sheet - left untouched" % (y, lbl))
+            # Per-year misses are normal - a joiner is only in next year's sheet, a
+            # leaver only in last year's - so they go in `detail`, not the warnings.
+            # What matters is a column missing from EVERY sheet we could read: that is
+            # a name that no longer matches anything, and the operator silently gets
+            # nothing. Piotr went a month like that with only a log line to show it.
+            missing_here = [lbl for lbl in labels if norm(lbl) not in set(found.values())]
+            if missing_here:
+                detail.append("%s: not in this sheet: %s" % (y, ", ".join(missing_here)))
+            matched_any.update(norm(lbl) for lbl in labels if norm(lbl) in set(found.values()))
             # (month, day) -> row
             rowof = {}
             for r in range(header_row, ws_v.max_row + 1):
@@ -276,6 +283,17 @@ def run_import(weeks=8, dry_run=False, force=False, year=None, today=None,
 
         if not sheets:
             return False, "No workbook could be read - nothing was changed.", warnings, detail
+
+        # A rostered operator who matches nothing anywhere receives no shifts at all.
+        # Loud, by name: this is the failure that hides, because every other symptom
+        # of it looks like "that person just isn't scheduled this week".
+        orphans = [c["label"] for c in columns
+                   if not c["retired"] and c["user_id"] and norm(c["label"]) not in matched_any]
+        if orphans:
+            warnings.append("NOBODY IS SENDING SHIFTS TO: %s - the name in the app matches no "
+                            "column in any master file that could be read. Rename the app "
+                            "column to match the spreadsheet, or mark it off the roster."
+                            % ", ".join(orphans))
 
         matched = max(len(s[2]) for s in sheets.values())
         if matched < MIN_NAMES_MATCHED and not force:
