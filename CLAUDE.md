@@ -205,6 +205,11 @@ not affect the live site.
   a dead share never costs the week's figures. Column D (overtime ×1.5) is deliberately
   left empty for HR; a paid absence goes to column E at `ABSENCE_DAY_HOURS` with its code
   in column K. A missing rate leaves `Rate` **blank, not 0**, and warns by name.
+  An **unpaid** code (`UNPAID_ABSENCE_CODES`, default `TA` — toegestane afwezigheid, and
+  overridable with `HR_UNPAID_CODES`) earns nothing: no hours in any of B..G, but the code
+  still goes in column K so the blank day reads as deliberate. Every other numberless code
+  is a *paid* absence — TA was being credited a full day like ADV, which came to 38 hours
+  of holiday pay for one operator in a single week.
   `users.on_payroll` (ticked per operator on `/hr/rates`) leaves someone out of the export
   entirely while keeping them on the roster and in the planning — for anyone paid another
   way. It is deliberately **not** the same as having no rate: a missing rate is a mistake

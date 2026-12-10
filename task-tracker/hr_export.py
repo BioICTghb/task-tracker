@@ -54,6 +54,18 @@ DEFAULT_SHARE_DIR = r"3_ebo_production\5_hr\Weekly hour exports"
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
+# Absence codes that earn NOTHING. Every other code with no number in the cell is a
+# paid absence worth ABSENCE_DAY_HOURS. "TA" is toegestane afwezigheid - authorised,
+# but unpaid - and it was being paid a full day like ADV: five of them in one week
+# came to 38 hours of holiday pay for a week nobody worked.
+UNPAID_ABSENCE_CODES = {c.strip().lower()
+                        for c in os.environ.get("HR_UNPAID_CODES", "TA").split(",")
+                        if c.strip()}
+
+
+def norm_code(text):
+    return (text or "").strip().lower()
+
 # A copy of HR's own workbook with the names, hours and wages stripped out: the export
 # fills this in, so the layout and colours are theirs and cannot drift.
 TEMPLATE = os.environ.get("HR_TEMPLATE", os.path.join(APP_DIR, "hr_template.xlsx"))
@@ -202,9 +214,15 @@ def build_rows(monday):
                 label = m.schedule_shift_label(cell["color"], colors)
                 weekend = d.weekday() >= 5
                 if hours is None:
-                    # A code with no number: a paid absence. Its length is not in the
-                    # cell, so a standard day is credited (ABSENCE_DAY_HOURS).
-                    entry["days"][i] = ("E", m.ABSENCE_DAY_HOURS, text)
+                    # A code with no number is an absence. Most are paid: the length
+                    # is not in the cell, so a standard day is credited. An UNPAID
+                    # code earns nothing at all - the day stays blank across B..G -
+                    # but the code is still written to column K, so the gap is
+                    # explained rather than just missing.
+                    if norm_code(text) in UNPAID_ABSENCE_CODES:
+                        entry["days"][i] = ("", 0.0, text)
+                    else:
+                        entry["days"][i] = ("E", m.ABSENCE_DAY_HOURS, text)
                 elif weekend:
                     entry["days"][i] = ("G" if label == "Night" else "F", hours, text)
                 else:
@@ -285,8 +303,11 @@ def build_workbook(monday, rows):
             placed = entry["days"].get(day_i)
             if placed:
                 letter, hours, note = placed
-                ws["%s%d" % (letter, r)] = round(hours, 2)
-                if letter == "E":
+                # An unpaid absence has no column: no hours anywhere on the row,
+                # just the code, so the blank day reads as deliberate.
+                if letter:
+                    ws["%s%d" % (letter, r)] = round(hours, 2)
+                if letter in ("E", "") and note:
                     ws["K%d" % r] = note
         # Same formulas as HR's file, so edited cells still recalculate.
         for ws in [sheets[d] for d in DAYS]:
