@@ -245,6 +245,26 @@ def execute(sql, args=None):
     return last_id
 
 
+def execute_many(sql, rows):
+    """Run one write statement for many rows in a SINGLE transaction.
+
+    execute() commits per statement, which is right for one row and ruinous for a
+    thousand. The roster import writes a cell at a time - around a thousand of them
+    once the window reached 17 weeks - so it paid a thousand commits and took the
+    "Import now" request past gunicorn's 30s timeout; the worker was killed mid-write
+    and the browser got an Internal Server Error.
+    """
+    rows = list(rows)
+    if not rows:
+        return 0
+    db = get_db()
+    cur = db.cursor()
+    cur.executemany(_prep(sql), rows)
+    db.commit()
+    cur.close()
+    return len(rows)
+
+
 def init_app(app):
     app.teardown_appcontext(close_db)
     if IS_SQLITE:

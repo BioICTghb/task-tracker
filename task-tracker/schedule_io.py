@@ -53,6 +53,7 @@ def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
         prev[(wd, r["col_index"])] = r
 
     sql = _upsert_sql()
+    writes = []                  # flushed in one transaction, see db.execute_many
     changed_count, notified = 0, []
     overwritten = existing_nonempty = 0
     for i, row in enumerate(rows):
@@ -91,5 +92,7 @@ def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
                     if label not in notified:
                         notified.append(label)
             if not dry_run:
-                db.execute(sql, (d, pos, text, color, now_iso if changed else keep))
+                writes.append((d, pos, text, color, now_iso if changed else keep))
+    if writes:
+        db.execute_many(sql, writes)
     return changed_count, notified, overwritten, existing_nonempty
