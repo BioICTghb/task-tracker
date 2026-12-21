@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% set is_single = d_from == d_to %}
+{% set span = d_from if is_single else d_from ~ " to " ~ d_to %}
+{% block title %}Trucks — {{ span }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 no-print gap-2">
+  <h1 class="h3 mb-0">Trucks</h1>
+  <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+    <div>
+      <label class="form-label small mb-0">From</label>
+      <input type="date" name="from" value="{{ d_from }}" class="form-control">
+    </div>
+    <div>
+      <label class="form-label small mb-0">To</label>
+      <input type="date" name="to" value="{{ d_to }}" class="form-control">
+    </div>
+    <button class="btn btn-primary">View</button>
+  </form>
+</div>
+
+{% if not sp_configured %}
+<div class="alert alert-warning">
+  <strong>SharePoint is not configured on this server.</strong>
+  Deliveries and their photos are being recorded here, but nothing is being sent
+  to the transports library. Add <code>~/.sharepoint.env</code> on the VM and the
+  queue will drain on its own — nothing is lost in the meantime.
+</div>
+{% endif %}
+
+{% if not deliveries %}
+  <p class="text-muted">No trucks recorded for {{ span }}.</p>
+{% endif %}
+
+{% for d in deliveries %}
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+      <div>
+        <span class="h5 me-2">{{ d.truck_number }}</span>
+        <span class="badge text-bg-secondary">{{ d.supplier }}</span>
+      </div>
+      <div class="text-end small text-muted">
+        {{ d.created_at }}<br>{{ d.created_by or "—" }}
+      </div>
+    </div>
+
+    <div class="mb-2 small">
+      {# Upload state is deliberately visible: a delivery stuck in the queue is
+         the one thing a manager cannot find out from SharePoint itself. #}
+      {% if d.upload_state == 'done' %}
+        <span class="badge text-bg-success">IN SHAREPOINT</span>
+        {% if d.sp_folder_url %}
+          <a href="{{ d.sp_folder_url }}" target="_blank" rel="noopener" class="ms-2">Open folder &rarr;</a>
+        {% endif %}
+      {% elif d.upload_state == 'failed' %}
+        <span class="badge text-bg-danger">UPLOAD FAILED</span>
+        <span class="text-danger ms-2">{{ d.last_error }}</span>
+      {% elif d.upload_state == 'uploading' %}
+        <span class="badge text-bg-info">UPLOADING</span>
+      {% else %}
+        <span class="badge text-bg-warning">QUEUED</span>
+      {% endif %}
+      <span class="text-muted ms-2">
+        {{ d.photos|length }} of {{ d.expected }} photos received{% if d.pushed_count %},
+        {{ d.pushed_count }} uploaded{% endif %}
+      </span>
+    </div>
+
+    {% if d.photos %}
+    <div class="truck-thumbs">
+      {% for p in d.photos %}
+      <a href="/uploads/{{ p.file_path }}" target="_blank" rel="noopener">
+        <img src="/uploads/{{ p.file_path }}" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

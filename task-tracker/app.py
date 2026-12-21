@@ -23,6 +23,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import Config
 import db
+import sharepoint
 
 # Pillow is used server-side as a safety net: normalise uploads that aren't already
 # JPEG (notably iPhone HEIC saved with a .jpg name) into browser-displayable JPEG.
@@ -38,10 +39,20 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
+
+# Incoming-truck suppliers. Each name is BOTH the label on the operator's button
+# and the folder it is filed under in the SharePoint library, so they must match
+# the folders there exactly — a typo files a delivery into a new folder nobody
+# looks in. Override with TRUCK_SUPPLIERS="A,B,C" when the list grows.
+TRUCK_SUPPLIERS = [s.strip() for s in os.environ.get(
+    "TRUCK_SUPPLIERS", "Bradford incoming,Penrith incoming").split(",") if s.strip()]
+# How many photos the form accepts per slot: (minimum, maximum).
+TRUCK_PAPERS_RANGE = (1, 3)
+TRUCK_PHOTOS_RANGE = (1, 10)
 
 # Roles with manager-level access (publish, report, edit, admin). 'developer' is
 # a manager with a different label.
@@ -1391,6 +1402,12 @@ def create_app():
         # is fully cacheable and works offline.
         return render_template("tech_extra.html")
 
+    @app.route("/tech/truck")
+    def tech_truck():
+        """Incoming-truck form. Fully client-side so it works with no signal:
+        everything is queued in the outbox and drained by sync.js."""
+        return render_template("tech_truck.html", suppliers=TRUCK_SUPPLIERS)
+
     _JOB_SELECT = """
             SELECT t.id, t.title, t.status, t.created_at, t.started_at, t.completed_at,
                    t.is_extra, t.is_rent, t.daily_of, t.started_by, t.completed_by, t.held_seconds,
@@ -1564,7 +1581,44 @@ def create_app():
                                summary=report_summary(d_from, d_to),
                                shift_summary=todays_shift_summary(),
                                shift_data=shift_rows(d_from, d_to),
+                               trucks=truck_rows(d_from, d_to),
                                d_from=d_from, d_to=d_to)
+
+    def truck_rows(d_from, d_to, limit=None):
+        """Deliveries in a date range, newest first, each with its photos.
+
+        Keyed on when the truck was recorded, not when it finished uploading: the
+        arrival is the fact a manager is looking for, and an upload that is still
+        retrying must not make the delivery disappear from the day it happened.
+        """
+        rows = db.query(
+            "SELECT * FROM truck_deliveries WHERE DATE(created_at) BETWEEN %s AND %s "
+            "ORDER BY created_at DESC" + (" LIMIT %d" % int(limit) if limit else ""),
+            (d_from, d_to),
+        )
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        holes = ",".join(["%s"] * len(ids))
+        photos = db.query(
+            "SELECT delivery_id, slot, idx, file_path, pushed FROM truck_photos "
+            "WHERE delivery_id IN (%s) ORDER BY slot, idx" % holes, tuple(ids))
+        by_delivery = {}
+        for p in photos:
+            by_delivery.setdefault(p["delivery_id"], []).append(p)
+        for r in rows:
+            r["photos"] = by_delivery.get(r["id"], [])
+            r["pushed_count"] = sum(1 for p in r["photos"] if p["pushed"])
+            r["expected"] = (r["papers_expected"] or 0) + (r["photos_expected"] or 0)
+        return rows
+
+    @app.route("/trucks")
+    @manager_required
+    def trucks():
+        d_from, d_to = parse_range()
+        return render_template("trucks.html", deliveries=truck_rows(d_from, d_to),
+                               d_from=d_from, d_to=d_to,
+                               sp_configured=sharepoint.configured())
 
     @app.route("/photos")
     @manager_required
@@ -1799,6 +1853,94 @@ def create_app():
             (title, created_at, is_extra, is_rent, client_key),
         )
         return jsonify({"id": new_id, "title": title, "status": "open"}), 201
+
+    # ------------------------------------------------------------- trucks
+    @app.route("/api/trucks", methods=["POST"])
+    def api_create_truck():
+        """Record an incoming truck. Body: {client_key, truck_number, supplier,
+        timestamp, papers_expected, photos_expected}.
+
+        Idempotent on client_key: the phone mints it before anything is sent, so a
+        submission replayed from the offline queue returns the same delivery
+        instead of creating a second one. The photos arrive separately and find
+        this row by the same key — while offline the phone cannot know the id.
+        """
+        data = request.get_json(silent=True) or {}
+        key = (data.get("client_key") or "").strip()
+        number = (data.get("truck_number") or "").strip()
+        supplier = (data.get("supplier") or "").strip()
+        if not key or not number:
+            return jsonify({"error": "client_key and truck_number required"}), 400
+        if supplier not in TRUCK_SUPPLIERS:
+            return jsonify({"error": "unknown supplier"}), 400
+
+        existing = db.query("SELECT id FROM truck_deliveries WHERE client_key=%s",
+                            (key,), one=True)
+        if existing:
+            return jsonify({"id": existing["id"]}), 200
+
+        new_id = db.execute(
+            "INSERT INTO truck_deliveries (client_key, truck_number, supplier, "
+            "created_by, created_at, papers_expected, photos_expected) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (key, number, supplier, (current_user() or {}).get("name"),
+             parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
+             int(data.get("papers_expected") or 0),
+             int(data.get("photos_expected") or 0)),
+        )
+        return jsonify({"id": new_id}), 201
+
+    @app.route("/api/trucks/photo", methods=["POST"])
+    def api_upload_truck_photo():
+        """multipart: client_key, slot ('papers'|'truck'), idx, photo, timestamp.
+
+        A 409 means the delivery itself hasn't synced yet — sync.js keeps the
+        photo queued and retries, rather than dropping it.
+        """
+        key = (request.form.get("client_key") or "").strip()
+        slot = request.form.get("slot", "")
+        if slot not in ("papers", "truck"):
+            return jsonify({"error": "invalid slot"}), 400
+        try:
+            idx = int(request.form.get("idx", "0"))
+        except ValueError:
+            idx = 0
+        if idx < 1:
+            return jsonify({"error": "invalid idx"}), 400
+
+        row = db.query("SELECT id FROM truck_deliveries WHERE client_key=%s",
+                       (key,), one=True)
+        if not row:
+            return jsonify({"error": "delivery not created yet"}), 409
+        delivery_id = row["id"]
+
+        file = request.files.get("photo")
+        if file is None or file.filename == "":
+            return jsonify({"error": "missing photo"}), 400
+
+        ts = parse_ts(request.form.get("timestamp"))
+        rel_dir, abs_dir = photo_dir_for(ts)
+        filename = "truck%d_%s%d.jpg" % (delivery_id, slot, idx)
+        rel_path = os.path.join(rel_dir, filename).replace("\\", "/")
+        file.save(os.path.join(abs_dir, filename))
+        normalize_to_jpeg(os.path.join(abs_dir, filename))
+
+        if db.IS_SQLITE:
+            sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
+                   "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(delivery_id, slot, idx) "
+                   "DO UPDATE SET file_path=excluded.file_path, taken_at=excluded.taken_at, "
+                   "pushed=0")
+        else:
+            sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
+                   "VALUES (%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                   "file_path=VALUES(file_path), taken_at=VALUES(taken_at), pushed=0")
+        db.execute(sql, (delivery_id, slot, idx, rel_path,
+                         ts.strftime("%Y-%m-%d %H:%M:%S")))
+        # A re-uploaded photo has to go up again, so a delivery already marked
+        # done drops back to pending rather than leaving SharePoint stale.
+        db.execute("UPDATE truck_deliveries SET upload_state='pending' "
+                   "WHERE id=%s AND upload_state='done'", (delivery_id,))
+        return jsonify({"ok": True, "delivery_id": delivery_id}), 201
 
     @app.route("/api/tasks/<int:task_id>/photo", methods=["POST"])
     def api_upload_photo(task_id):

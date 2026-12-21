@@ -241,6 +241,35 @@ not affect the live site.
   flagged. `schedule_seen_at` is baselined **when the account is created** (plus a
   startup backfill for existing rows) — do not go back to baselining on first view:
   an operator who hadn't opened the app yet then had their first real change swallowed.
+- **Incoming trucks** (`Truck` tile → `/tech/truck`): truck number, supplier (one of
+  `TRUCK_SUPPLIERS` — each name is **both** the button label and the SharePoint folder,
+  so it must match the library exactly), 1–3 photos of the papers and 1–10 of the truck.
+  Nothing is queued until **Send**, so backing out of a half-filled form leaves no orphan.
+  Send queues a `truck` outbox item followed by its `truckphoto` items; `sync.js` drains
+  the outbox in order, so the delivery always reaches the server first. The phone may be
+  offline throughout and can never know the delivery's id, so **photos carry the
+  `client_key`, not an id**, and the server resolves it — a photo whose delivery hasn't
+  landed yet gets a **409 and stays queued**, never dropped. `client_key` also makes a
+  replayed submission idempotent (`truck_deliveries.client_key` is UNIQUE).
+  Upload to SharePoint is **never done in the request**: an operator must not wait on
+  Microsoft, and a dead share must not cost the delivery. `truck_push.py` runs from cron
+  every minute (flock'd), and only once **all** the photos the operator said he was
+  sending have arrived — half a truck in SharePoint looks complete and isn't; after
+  `INCOMPLETE_GRACE_HOURS` (6) it sends what there is rather than nothing. Files are named
+  `<date>_<time>_<slot><n>.jpg` because a folder named after a truck number is reused the
+  next time that truck comes, and plain `papers1.jpg` would overwrite the previous visit.
+  `ensure_folder()` uses `conflictBehavior=fail` then re-reads, for the same reason:
+  `replace` would discard the earlier delivery's photos. Local copies are **kept** —
+  SharePoint is a delivery target, not the record — and `upload_state` (pending →
+  uploading → done | failed, with `last_error`) is shown on `/trucks`, because a stuck
+  upload is the one thing a manager cannot discover from SharePoint itself.
+  Credentials live in `~/.sharepoint.env` (0600, outside the repo); the Entra app holds
+  Graph's **`Sites.Selected`** with the `write` role granted on the `transports` site
+  only. Never add `Sites.ReadWrite.All` beside it — that switches the restriction off.
+  The client secret expires (24 months); an expired one is reported in words on the
+  Trucks page rather than as a bare 401. The **report** gets a short "Trucks unloaded"
+  table keyed on the same date range, capped at **3 thumbnails** per truck — the full set
+  is on `/trucks` and in SharePoint.
 - **Asset version**: `asset_version()` hashes static css/js; it stamps the SW cache name
   (`tt-shell-<hash>`, no manual `vN` bump) and `?v=` on the css/js links. The SW `SHELL`
   entries carry the same `?v=` so precached URLs match what pages request.

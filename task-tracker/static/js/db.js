@@ -105,6 +105,33 @@
         timestamp: new Date().toISOString(),
       }));
     },
+    // Queue an incoming-truck delivery, and its photos. Both ride the photo
+    // outbox so they inherit its ordering and retries: the delivery is queued
+    // first, so by the time a photo is sent the server already knows the
+    // client_key it belongs to. The phone never learns the delivery's id — it
+    // may well be offline when the form is filled in — so the photos carry the
+    // key instead and the server resolves it.
+    async queueTruck(item) {
+      return tx("outbox", "readwrite", (s) => s.add({
+        kind: "truck",
+        client_key: item.client_key,
+        truck_number: item.truck_number,
+        supplier: item.supplier,
+        papers_expected: item.papers_expected,
+        photos_expected: item.photos_expected,
+        timestamp: new Date().toISOString(),
+      }));
+    },
+    async queueTruckPhoto(item) {
+      return tx("outbox", "readwrite", (s) => s.add({
+        kind: "truckphoto",
+        client_key: item.client_key,
+        slot: item.slot,
+        idx: item.idx,
+        buffer: item.buffer,
+        timestamp: new Date().toISOString(),
+      }));
+    },
     // Is this specific photo still waiting to upload? Lets a page report the fate
     // of the photo just taken instead of the state of the whole outbox.
     async hasOutbox(key) {

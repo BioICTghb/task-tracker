@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Truck{% endblock %}
+
+{% block content %}
+<a href="/tech" class="btn btn-link px-0 mb-2">&larr; My Tasks</a>
+
+<h1 class="h3 mb-3">Incoming truck</h1>
+
+<div class="mb-3">
+  <label for="truck-number" class="form-label fw-semibold">Truck number</label>
+  {# inputmode=numeric brings up the number pad without rejecting a plate that
+     happens to contain a letter. #}
+  <input type="text" id="truck-number" class="form-control form-control-lg"
+         inputmode="numeric" autocomplete="off" placeholder="7015" maxlength="20">
+</div>
+
+<div class="mb-3">
+  <div class="form-label fw-semibold">Supplier</div>
+  <div class="d-grid gap-2">
+    {% for s in suppliers %}
+    <button type="button" class="btn btn-outline-primary big-btn supplier-btn"
+            data-supplier="{{ s }}">{{ s }}</button>
+    {% endfor %}
+  </div>
+</div>
+
+<input type="file" id="cam-papers" accept="image/*" hidden>
+<input type="file" id="cam-truck"  accept="image/*" hidden>
+
+<div class="mb-3">
+  <button id="btn-papers" class="btn btn-secondary big-btn w-100">
+    PAPERS (<span id="papers-count">0</span>/3)
+  </button>
+  <div id="papers-strip" class="photo-strip mt-2"></div>
+</div>
+
+<div class="mb-4">
+  <button id="btn-truck" class="btn btn-secondary big-btn w-100">
+    TRUCK PHOTOS (<span id="truck-count">0</span>/10)
+  </button>
+  <div id="truck-strip" class="photo-strip mt-2"></div>
+</div>
+
+<button id="btn-send" class="btn btn-success big-btn w-100" disabled>SEND</button>
+<div id="truck-msg" class="mt-3"></div>
+{% endblock %}
+
+{% block page_script %}
+<script>
+const SUPPLIERS = {{ suppliers|tojson }};
+const LIMITS = { papers: 3, truck: 10 };
+
+// Photos held in memory until SEND. Nothing is queued before then, so backing
+// out of a half-filled form leaves no orphan delivery behind.
+const shots = { papers: [], truck: [] };
+let supplier = null;
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderStrip(slot) {
+  const strip = document.getElementById(slot + "-strip");
+  strip.innerHTML = shots[slot].map((s, i) =>
+    `<div class="photo-thumb"><img src="${s.url}" alt="">` +
+    `<button type="button" class="photo-del" data-slot="${slot}" data-i="${i}"` +
+    ` aria-label="Remove photo ${i + 1}">&times;</button></div>`).join("");
+  document.getElementById(slot + "-count").textContent = shots[slot].length;
+  document.getElementById("btn-" + slot).disabled = shots[slot].length >= LIMITS[slot];
+  refreshSend();
+}
+
+// SEND stays dead until the form is actually complete: a number, a supplier and
+// at least one photo in each slot. Cheaper to block here than to chase an
+// incomplete delivery in SharePoint afterwards.
+function refreshSend() {
+  const ok = document.getElementById("truck-number").value.trim() !== ""
+          && supplier !== null && shots.papers.length >= 1 && shots.truck.length >= 1;
+  document.getElementById("btn-send").disabled = !ok;
+}
+
+document.addEventListener("click", (e) => {
+  const del = e.target.closest(".photo-del");
+  if (!del) return;
+  const slot = del.dataset.slot;
+  URL.revokeObjectURL(shots[slot][Number(del.dataset.i)].url);
+  shots[slot].splice(Number(del.dataset.i), 1);
+  renderStrip(slot);
+});
+
+document.querySelectorAll(".supplier-btn").forEach((b) => {
+  b.addEventListener("click", () => {
+    supplier = b.dataset.supplier;
+    document.querySelectorAll(".supplier-btn").forEach((o) => {
+      o.classList.toggle("btn-primary", o === b);
+      o.classList.toggle("btn-outline-primary", o !== b);
+    });
+    refreshSend();
+  });
+});
+
+document.getElementById("truck-number").addEventListener("input", refreshSend);
+
+function wireCamera(slot) {
+  const input = document.getElementById("cam-" + slot);
+  document.getElementById("btn-" + slot).addEventListener("click", () => {
+    if (shots[slot].length >= LIMITS[slot]) return;
+    TT.photo.choose(input);
+  });
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    let buffer;
+    try { buffer = await TT.photo.toJpegBuffer(file); }
+    catch (e) { buffer = await file.arrayBuffer(); }
+    shots[slot].push({
+      buffer,
+      url: URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" })),
+    });
+    renderStrip(slot);
+  });
+}
+wireCamera("papers");
+wireCamera("truck");
+
+document.getElementById("btn-send").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-send");
+  btn.disabled = true;
+  const number = document.getElementById("truck-number").value.trim();
+  const key = "t-" + ((self.crypto && crypto.randomUUID)
+    ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2));
+
+  try {
+    // The delivery is queued first and the photos after it. sync.js drains the
+    // outbox in order, so the server always has the delivery before a photo
+    // that belongs to it arrives.
+    await TT.db.queueTruck({
+      client_key: key, truck_number: number, supplier: supplier,
+      papers_expected: shots.papers.length, photos_expected: shots.truck.length,
+    });
+    for (const slot of ["papers", "truck"]) {
+      for (let i = 0; i < shots[slot].length; i++) {
+        await TT.db.queueTruckPhoto({
+          client_key: key, slot: slot, idx: i + 1, buffer: shots[slot][i].buffer,
+        });
+      }
+    }
+  } catch (e) {
+    document.getElementById("truck-msg").innerHTML =
+      '<div class="alert alert-danger">This phone could not save the photos ' +
+      'offline, so nothing was sent. ' + esc(e.message) + '</div>';
+    btn.disabled = false;
+    return;
+  }
+
+  const total = shots.papers.length + shots.truck.length;
+  document.getElementById("truck-msg").innerHTML =
+    '<div class="alert alert-success">Truck <strong>' + esc(number) + '</strong> saved — ' +
+    total + ' photo' + (total === 1 ? "" : "s") + ' queued. ' +
+    'They upload on their own; you can close this.</div>';
+  TT.sync.run();
+  setTimeout(() => { location.href = "/tech"; }, 1800);
+});
+</script>
+{% endblock %}

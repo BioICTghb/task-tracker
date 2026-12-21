@@ -102,6 +102,43 @@
 </div>
 {% endif %}
 
+{# Trucks unloaded in the range. Deliberately brief: number, supplier, who and
+   when, plus at most three photos. The full set lives on /trucks and in
+   SharePoint — a report that printed ten photos per truck would be unreadable
+   and would bury the jobs it is actually about. #}
+{% if trucks %}
+<div class="mb-4">
+  <h2 class="h5 mb-3 mt-4">Trucks unloaded — {{ trucks|length }}</h2>
+  <table class="table table-bordered align-middle">
+    <thead><tr>
+      <th>Truck</th><th>Supplier</th><th>Time</th><th>By</th><th>Photos</th>
+    </tr></thead>
+    <tbody>
+      {% for d in trucks %}
+      <tr>
+        <td class="fw-semibold">{{ d.truck_number }}</td>
+        <td>{{ d.supplier }}</td>
+        <td>{{ d.created_at }}</td>
+        <td>{{ d.created_by or "—" }}</td>
+        <td>
+          {% if d.photos %}
+          <div class="truck-thumbs">
+            {% for p in d.photos[:3] %}
+            <img src="/uploads/{{ p.file_path }}" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
+            {% endfor %}
+          </div>
+          {% if d.photos|length > 3 %}
+          <div class="small text-muted mt-1">+{{ d.photos|length - 3 }} more on the Trucks page</div>
+          {% endif %}
+          {% else %}<span class="text-muted">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 {% if tasks %}
 <!-- Completed jobs' photos: hidden on screen (use the Photos button), printed
      one page per job. Only when something has a photo, to avoid a blank page. -->

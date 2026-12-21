@@ -141,6 +141,54 @@ def _sqlite_init_schema(conn):
         );
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS truck_deliveries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          -- Minted on the phone before anything is sent, so a submission replayed
+          -- from the offline queue updates this row instead of creating a second
+          -- delivery. Also how queued photos find their delivery: they carry the
+          -- key, not an id the phone could not know while offline.
+          client_key TEXT NOT NULL UNIQUE,
+          truck_number TEXT NOT NULL,
+          -- Folder name in the SharePoint library, e.g. 'Bradford incoming'.
+          supplier TEXT NOT NULL,
+          created_by TEXT,
+          created_at TIMESTAMP NOT NULL,
+          -- What the operator said they were sending, so a delivery that is still
+          -- missing photos reads as incomplete rather than as finished.
+          papers_expected INTEGER NOT NULL DEFAULT 0,
+          photos_expected INTEGER NOT NULL DEFAULT 0,
+          -- pending -> uploading -> done | failed. Never deleted on failure: a
+          -- delivery nobody can see is worse than one that shows as broken.
+          upload_state TEXT NOT NULL DEFAULT 'pending',
+          uploaded_at TIMESTAMP,
+          -- Where it ended up, so the manager list can link straight into SharePoint.
+          sp_folder_url TEXT,
+          last_error TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS truck_photos (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          delivery_id INTEGER NOT NULL,
+          -- 'papers' or 'truck'.
+          slot TEXT NOT NULL,
+          -- 1-based position within its slot, taken from the phone, so a photo
+          -- that uploads twice overwrites itself instead of duplicating.
+          idx INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          taken_at TIMESTAMP,
+          -- 1 once this file is in SharePoint. The local copy is kept either way:
+          -- the share is a delivery target, not the record.
+          pushed INTEGER NOT NULL DEFAULT 0,
+          UNIQUE (delivery_id, slot, idx),
+          FOREIGN KEY (delivery_id) REFERENCES truck_deliveries(id) ON DELETE CASCADE
+        );
+        """
+    )
     # Idempotent migrations for databases created before these columns existed.
     for ddl in (
         "ALTER TABLE tasks ADD COLUMN is_extra INTEGER NOT NULL DEFAULT 0",

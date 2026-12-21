@@ -93,6 +93,67 @@
           }
           continue;
         }
+        // Incoming truck: the delivery row itself. Idempotent on client_key, so
+        // a replay returns the existing delivery rather than a second one.
+        if (item.kind === "truck") {
+          try {
+            const res = await fetch("/api/trucks", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                client_key: item.client_key, truck_number: item.truck_number,
+                supplier: item.supplier, timestamp: item.timestamp,
+                papers_expected: item.papers_expected,
+                photos_expected: item.photos_expected,
+              }),
+            });
+            if (res.ok) {
+              lastErrors.delete(item.key);
+              await TT.db.removeOutbox(item.key);
+            } else if (res.status === 400 || res.status === 403) {
+              lastErrors.set(item.key, { status: res.status, permanent: true });
+              await TT.db.removeOutbox(item.key);
+              allOk = false;
+            } else {
+              lastErrors.set(item.key, { status: res.status, permanent: false });
+              allOk = false;
+            }
+          } catch (e) {
+            lastErrors.set(item.key, { status: 0, permanent: false });
+            return false;
+          }
+          continue;
+        }
+        // A truck photo. A 409 means its delivery hasn't landed yet (it is
+        // earlier in the queue, or its attempt failed) — keep the photo and
+        // retry, never drop it.
+        if (item.kind === "truckphoto") {
+          try {
+            const fd = new FormData();
+            fd.append("client_key", item.client_key);
+            fd.append("slot", item.slot);
+            fd.append("idx", item.idx);
+            fd.append("timestamp", item.timestamp);
+            fd.append("photo", new Blob([item.buffer], { type: "image/jpeg" }),
+                      `${item.client_key}_${item.slot}${item.idx}.jpg`);
+            const res = await fetch("/api/trucks/photo", { method: "POST", body: fd });
+            if (res.ok) {
+              lastErrors.delete(item.key);
+              await TT.db.removeOutbox(item.key);
+            } else if (res.status === 400 || res.status === 413) {
+              lastErrors.set(item.key, { status: res.status, permanent: true });
+              await TT.db.removeOutbox(item.key);
+              allOk = false;
+            } else {
+              lastErrors.set(item.key, { status: res.status, permanent: false });
+              allOk = false;
+            }
+          } catch (e) {
+            lastErrors.set(item.key, { status: 0, permanent: false });
+            return false;
+          }
+          continue;
+        }
         // Skip photos whose job hasn't been created on the server yet (still a
         // local string id). They upload once their extra job syncs.
         if (typeof item.task_id !== "number") { allOk = false; continue; }
