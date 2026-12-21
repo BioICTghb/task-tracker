@@ -27,19 +27,34 @@
   <a href="/tech/diag" class="d-block mt-1">Run the device check &rarr;</a>
 </div>
 
-<button id="shift-btn" class="btn btn-outline-success w-100 mb-3 shift-btn">START SHIFT</button>
+{# Four equal tiles, two per row: shift clock, extra job, rent (only for the
+   operators who live on site) and transport. With no Rent tile the Truck tile
+   simply falls into the empty bottom-left slot, so the grid never has a hole. #}
+<div class="tile-grid mb-3">
+  <button id="shift-btn" class="icon-tile tile-shift">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+    <span id="shift-label">START SHIFT</span>
+    <span id="shift-sub" class="icon-tile-sub"></span>
+  </button>
 
-<div class="d-flex gap-2 mb-3">
-  <button id="btn-extra" class="icon-tile flex-fill">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+  <button id="btn-extra" class="icon-tile">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
     <span>Extra job</span>
   </button>
+
   {% if show_rent %}
-  <button id="btn-rent" class="icon-tile flex-fill">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"></path><path d="M5 10v9a1 1 0 0 0 1 1h3v-6h6v6h3a1 1 0 0 0 1-1v-9"></path></svg>
+  <button id="btn-rent" class="icon-tile">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"></path><path d="M5 10v9a1 1 0 0 0 1 1h3v-6h6v6h3a1 1 0 0 0 1-1v-9"></path></svg>
     <span>Rent</span>
   </button>
   {% endif %}
+
+  {# Placeholder: styled like the rest, deliberately inert until it does something. #}
+  <button id="btn-truck" class="icon-tile tile-truck" disabled>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 7h12v9H1z"></path><path d="M13 10h4.5l3.5 3.5V16H13z"></path><circle cx="6" cy="18.5" r="1.8"></circle><circle cx="17.5" cy="18.5" r="1.8"></circle></svg>
+    <span>Truck</span>
+    <span class="icon-tile-sub">soon</span>
+  </button>
 </div>
 
 <div id="my-schedule-card" class="card mb-3 d-none">
@@ -227,10 +242,22 @@ async function createUnplanned(kind, promptText) {
   TT.sync.run();   // create on the server now if online (otherwise later)
   location.href = "/tech/extra#" + encodeURIComponent(localId);
 }
-document.getElementById("btn-extra").addEventListener("click",
+// Busy-lock: between pressing OK on the prompt and the page navigating there are
+// a few awaits, and a stuttering tap in that window used to queue a second job.
+// The tile greys out until we leave the page (or the attempt is abandoned).
+function tapOnce(btn, fn) {
+  if (!btn) return;
+  let busy = false;
+  btn.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    btn.disabled = true;
+    try { await fn(); } finally { busy = false; btn.disabled = false; }
+  });
+}
+tapOnce(document.getElementById("btn-extra"),
   () => createUnplanned("extra", "What is the extra job? (short description)"));
-const rentBtn = document.getElementById("btn-rent");
-if (rentBtn) rentBtn.addEventListener("click",
+tapOnce(document.getElementById("btn-rent"),
   () => createUnplanned("rent", "Rent job — short description of the work"));
 
 load();
@@ -254,14 +281,21 @@ load();
     return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
   }
 
+  const label = document.getElementById("shift-label");
+  const sub = document.getElementById("shift-sub");
+
+  // The tile keeps its shape in both states — only the colour and the small
+  // line under the label change, so the grid never jumps.
   function render() {
+    const unsynced = state.pending ? " · not synced" : "";
     if (state.on && state.startMs) {
-      btn.className = "btn btn-success w-100 mb-3 shift-btn";
-      btn.textContent = `ON SHIFT since ${hhmm(state.startMs)} (${elapsed(state.startMs)})`
-                        + (state.pending ? " · not synced" : "");
+      btn.classList.add("on");
+      label.textContent = "END SHIFT";
+      sub.textContent = `since ${hhmm(state.startMs)} (${elapsed(state.startMs)})` + unsynced;
     } else {
-      btn.className = "btn btn-outline-success w-100 mb-3 shift-btn";
-      btn.textContent = "START SHIFT" + (state.pending ? " · not synced" : "");
+      btn.classList.remove("on");
+      label.textContent = "START SHIFT";
+      sub.textContent = state.pending ? "not synced" : "";
     }
   }
 
@@ -284,26 +318,31 @@ load();
     } catch (e) { /* offline — keep what we have */ }
   }
 
+  let punching = false;                  // one punch at a time, see tapOnce()
   btn.addEventListener("click", async () => {
+    if (punching) return;
     const ending = state.on;
     const msg = ending
       ? `End your shift?\n\nStarted ${hhmm(state.startMs)} — ${elapsed(state.startMs)} ago.`
       : "Start your shift now?";
     if (!confirm(msg)) return;
 
-    const key = "s-" + ((self.crypto && crypto.randomUUID)
-      ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2));
-    await TT.db.queuePunch(ending ? "end" : "start", key);
+    punching = true;
+    try {
+      const key = "s-" + ((self.crypto && crypto.randomUUID)
+        ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2));
+      await TT.db.queuePunch(ending ? "end" : "start", key);
 
-    // Show the new state immediately; it is already safely queued.
-    state = ending ? { on: false, startMs: null, pending: true }
-                   : { on: true, startMs: Date.now(), pending: true };
-    save(); render();
+      // Show the new state immediately; it is already safely queued.
+      state = ending ? { on: false, startMs: null, pending: true }
+                     : { on: true, startMs: Date.now(), pending: true };
+      save(); render();
 
-    await TT.sync.run();
-    state.pending = await punchesQueued();
-    save(); render();
-    await refreshFromServer();
+      await TT.sync.run();
+      state.pending = await punchesQueued();
+      save(); render();
+      await refreshFromServer();
+    } finally { punching = false; }
   });
 
   render();

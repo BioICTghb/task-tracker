@@ -1,3 +1,15 @@
+/* Every tap target on a work phone: no double-tap-to-zoom and no 300ms delay,
+   so a quick second tap can't both zoom the page and fire the action. Also
+   stops a long press selecting the label instead of pressing the button. */
+.big-btn, .icon-tile, .task-card, .btn, .week-nav-btn {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Buttons only — a task card's text stays selectable so a title can be copied. */
+.big-btn, .icon-tile, .btn, .week-nav-btn {
+  -webkit-user-select: none; user-select: none;
+}
+
 /* Big, glove-friendly touch targets */
 .big-btn {
   font-size: 1.5rem;
@@ -136,15 +148,33 @@
   display: flex; align-items: center; justify-content: center;
   font-weight: 600; font-size: 1rem; flex: none;
 }
+/* Operator dashboard: four equal tiles, two per row. Equal weight and a
+   thumb-sized target each, so a gloved hand can hit any of them without
+   looking. A missing tile (no Rent) just leaves the slot to the next one.
+   The gap is a deliberate dead zone: 16px of nothing between two tiles that
+   both write to the record (clock in, create a job), so a tap that lands
+   between them does nothing at all rather than firing the neighbour. */
+.tile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .icon-tile {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .35rem;
   border: 1px solid var(--bs-border-color); border-radius: .75rem;
   background: var(--bs-body-bg); color: var(--bs-body-color);
   padding: 1rem .5rem; font-size: .8rem; font-weight: 600;
-  min-height: 4.5rem; width: 100%;
+  min-height: 5.75rem; width: 100%; text-align: center;
 }
 .icon-tile svg { color: var(--bs-primary); }
 .icon-tile:active { transform: scale(0.98); }
+/* Second line (shift clock state, "soon"): never grows the tile. */
+.icon-tile-sub { font-size: .68rem; font-weight: 500; opacity: .7; line-height: 1.1; }
+.icon-tile:disabled { opacity: .5; }
+
+/* Shift clock tile: green outline off shift, solid green on it. */
+.icon-tile.tile-shift { border-color: var(--bs-success); color: var(--bs-success); }
+.icon-tile.tile-shift svg { color: var(--bs-success); }
+.icon-tile.tile-shift.on {
+  background: var(--bs-success); border-color: var(--bs-success); color: #fff;
+}
+.icon-tile.tile-shift.on svg { color: #fff; }
 .week-nav-btn {
   width: 30px; height: 30px; border-radius: 50%;
   border: 1px solid var(--bs-border-color); background: var(--bs-body-bg);
@@ -155,9 +185,6 @@
 /* Default (no shift color = unplanned): stays white with black text in both
    light and dark mode. A shift color, when present, only overrides the
    background (inline style) — text stays black either way. */
-/* Shift clock: one compact row, but a full-width tap target for gloved hands. */
-.shift-btn { font-weight: 700; letter-spacing: .5px; padding: .6rem .5rem; }
-
 /* Mon-Sun in five columns: the working week on the first row, Sat and Sun
    underneath it. Seven across would be too cramped to read on a work phone. */
 .schedule-chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; }

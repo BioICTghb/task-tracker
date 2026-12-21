@@ -112,6 +112,15 @@ not affect the live site.
   > Caveat by design: any line containing an operator's full display name assigns them, even
   > if the picker wasn't used. Full names rarely appear incidentally, and a line that does
   > name someone in full is fair to treat as theirs.
+- **Operator tiles** (`technician_list.html`, `.tile-grid`): four equal tiles, two per row —
+  shift clock, Extra job, Rent (gated on `RENT_USERNAMES`), Truck. With no Rent tile the
+  Truck tile falls into the empty slot, so the grid never has a hole; don't reorder them
+  with explicit grid positions. Mis-tap guards, all deliberate: the 1rem gap is a **dead
+  zone** between two tiles that both write to the record, `touch-action: manipulation`
+  stops a double tap zooming *and* firing, and every tile that writes is busy-locked for
+  the duration of its handler (`tapOnce()`, `punching`) so a stuttering tap can't queue
+  two jobs or two punches. The shift tile keeps its shape in both states — only the colour
+  and the sub-line change — so the grid doesn't jump when someone clocks in.
 - **Shift clock** (operator list, one button): `shifts(user_id, started_at, ended_at,
   auto_closed, client_key)`; open shift = `ended_at IS NULL`. `POST /api/shift` takes an
   explicit `action` (`start`/`end`), never a toggle, plus the phone's tap `timestamp` and
