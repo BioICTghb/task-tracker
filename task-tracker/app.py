@@ -39,7 +39,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -66,6 +66,11 @@ ROLE_LABELS = {"manager": "Manager", "developer": "Developer", "technician": "Op
 # Who may see and edit the hourly rates. Deliberately NOT every manager: a wage is
 # not operational information, and the fewer logins that can read it the better.
 RATE_ROLES = {"hr", "developer"}
+
+# What a developer may view the app as. Ordered widest first, which is also the
+# order of the switcher in the nav. Only a developer can pick one of these, and
+# picking one can only ever show less than their real role does.
+VIEW_AS_ROLES = ("developer", "manager", "technician")
 
 # Hours credited for a paid absence day (ADV / FD / Sick / SOL). Those roster cells
 # carry a code and no number, so the length has to come from somewhere: a standard
@@ -351,6 +356,34 @@ def create_app():
     def current_user():
         return session.get("user")
 
+    def effective_role():
+        """The role this request is treated as.
+
+        A developer can look at the app as a manager or as an operator, so a
+        change can be checked from the floor's side without a second account.
+        The override lives in the session and is only ever set by /view-as,
+        which refuses anyone whose real role is not developer — so it can
+        narrow what you see, never widen it. Every guard and the nav read this;
+        nothing reads session['view_as'] directly.
+        """
+        real = (current_user() or {}).get("role")
+        if real != "developer":
+            return real
+        picked = session.get("view_as")
+        return picked if picked in VIEW_AS_ROLES else real
+
+    @app.route("/view-as", methods=["POST"])
+    def set_view_as():
+        if (current_user() or {}).get("role") != "developer":
+            abort(403)
+        picked = request.form.get("role")
+        if picked not in VIEW_AS_ROLES:
+            abort(400)
+        session["view_as"] = picked
+        # Back to the landing page, because the one you were on may not exist
+        # for the role you just switched into.
+        return redirect(url_for("index"))
+
     def active_operators():
         """Display names of active operators — the '@' autocomplete list and the
         vocabulary parse_assignees() matches published lines against."""
@@ -361,8 +394,14 @@ def create_app():
     @app.context_processor
     def inject_user():
         u = current_user() or {}
-        role = u.get("role")
+        role = effective_role()
         return {"current_user": current_user(),
+                # The switcher itself is gated on the REAL role, otherwise a
+                # developer viewing as an operator could not switch back.
+                "real_role": u.get("role"),
+                "view_as": role,
+                "view_as_roles": VIEW_AS_ROLES,
+                "role_labels": ROLE_LABELS,
                 # Templates must not re-implement who counts as a manager: HR is
                 # not a technician but must not see the operational pages either.
                 "is_manager": role in MANAGER_ROLES,
@@ -371,8 +410,7 @@ def create_app():
     def rates_required(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
-            u = current_user() or {}
-            if u.get("role") not in RATE_ROLES:
+            if effective_role() not in RATE_ROLES:
                 abort(403)
             return fn(*a, **kw)
         return wrapper
@@ -468,8 +506,7 @@ def create_app():
     def manager_required(view):
         @wraps(view)
         def wrapped(*a, **kw):
-            u = current_user()
-            if not u or u.get("role") not in MANAGER_ROLES:
+            if effective_role() not in MANAGER_ROLES:
                 abort(403)
             return view(*a, **kw)
         return wrapped
@@ -555,7 +592,7 @@ def create_app():
     def index():
         # Role drives the landing page; technicians never see the publish/report side,
         # and the HR login goes straight to the only page it has.
-        role = current_user().get("role")
+        role = effective_role()
         if role == "technician":
             return redirect(url_for("tech_list"))
         if role == "hr":
