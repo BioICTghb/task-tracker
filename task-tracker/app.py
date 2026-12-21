@@ -39,7 +39,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -561,8 +561,83 @@ def create_app():
         if role == "hr":
             return redirect(url_for("hr_rates"))
         ensure_todays_dailies()
+        return render_template("dashboard.html", **dashboard_data())
+
+    @app.route("/publish")
+    @manager_required
+    def publish_page():
+        """The paste-a-task-list box. It used to be the landing page; opening the
+        app on a text area told a manager nothing, so the dashboard took that
+        place and publishing became a page you go to."""
+        ensure_todays_dailies()
         # Operators for the "@" mention autocomplete in the publish box.
         return render_template("manager.html", operators=active_operators())
+
+    def dashboard_data():
+        """Everything the manager dashboard shows, in the order it is read:
+        today's jobs, then who is on the floor, then the trucks, then anything
+        that needs attention."""
+        today = today_local()
+
+        # Jobs. 'Completed today' is keyed on completion, the rest on current
+        # state - the same rule the report uses, so the two never disagree.
+        done = db.query("SELECT COUNT(*) AS n FROM tasks WHERE is_daily=0 "
+                        "AND DATE(completed_at)=%s", (today,), one=True)["n"]
+        open_n = db.query("SELECT COUNT(*) AS n FROM tasks WHERE is_daily=0 "
+                          "AND status='open' AND on_hold=0", one=True)["n"]
+        started = fetch_started(today, today)
+        stale = [j for j in started if (j.get("days_open") or 0) >= 7]
+
+        shifts = shift_rows(today, today)
+        # Rostered today but not clocked in — usually the more useful half of
+        # "who is on the floor". Matched through schedule_columns.user_id, never
+        # by name: a column's label and the account's display name are not the
+        # same string ("Bartek Berendt" vs "Bartosz B"), and guessing is how
+        # people got handed each other's roster.
+        clocked_in = {r["user_id"] for r in db.query(
+            "SELECT user_id FROM shifts WHERE ended_at IS NULL")}
+        colors = shift_colors_map()
+        missing = []
+        for c in column_rows(include_retired=False):
+            if not c["user_id"] or c["user_id"] in clocked_in:
+                continue
+            cell = db.query("SELECT shift, color FROM schedule_cells "
+                            "WHERE work_date=%s AND col_index=%s",
+                            (today, c["position"]), one=True)
+            if not cell or not schedule_shift_label(cell["color"], colors):
+                continue      # holiday, ADV or nothing rostered: not expected in
+            u = db.query("SELECT display_name FROM users WHERE id=%s",
+                         (c["user_id"],), one=True)
+            missing.append({"name": (u or {}).get("display_name") or c["label"],
+                            "shift": schedule_shift_label(cell["color"], colors)})
+        rostered = todays_shift_summary()
+
+        alerts = []
+        run = last_import_run()
+        if run and not run.get("ok"):
+            alerts.append({"level": "danger", "text": run.get("summary")
+                           or "The roster import was refused.", "href": "/schedule",
+                           "link": "Schedule"})
+        stuck = db.query("SELECT COUNT(*) AS n FROM truck_deliveries "
+                         "WHERE upload_state='failed'", one=True)["n"]
+        if stuck:
+            alerts.append({"level": "danger",
+                           "text": "%d truck %s could not be uploaded to SharePoint."
+                                   % (stuck, "delivery" if stuck == 1 else "deliveries"),
+                           "href": "/trucks", "link": "Trucks"})
+
+        return {
+            "today": today,
+            "counts": {"done": done, "started": len(started), "open": open_n,
+                       "stale": len(stale)},
+            "started": started[:6],
+            "started_total": len(started),
+            "on_now": shifts["open_now"],
+            "missing": missing,
+            "rostered_count": len(rostered.get("entries", [])),
+            "trucks": truck_rows(today, today),
+            "alerts": alerts,
+        }
 
     # ----------------------------------------------------------- operators (admin)
     @app.route("/admin")

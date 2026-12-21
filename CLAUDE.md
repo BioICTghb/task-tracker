@@ -241,6 +241,16 @@ not affect the live site.
   flagged. `schedule_seen_at` is baselined **when the account is created** (plus a
   startup backfill for existing rows) — do not go back to baselining on first view:
   an operator who hadn't opened the app yet then had their first real change swallowed.
+- **Manager dashboard** (`/`, `dashboard.html`): the landing page for manager-level
+  roles. It used to be the publish box, which told a manager nothing on opening the app;
+  publishing moved to `/publish` and the nav's Home now means the dashboard. Order is
+  deliberate and was chosen by the user: today's jobs (completed / in progress / open /
+  **open > 7 days**, the last one only coloured when non-zero), then who is on the floor,
+  then trucks, then shortcuts. "Rostered but not clocked in" is matched through
+  `schedule_columns.user_id`, **never by name** — a column's label and the account's
+  `display_name` are different strings. The alert strip renders only when there is
+  something in it (refused roster import, failed truck upload). Role routing is
+  unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
 - **Incoming trucks** (`Truck` tile → `/tech/truck`): truck number, supplier (one of
   `TRUCK_SUPPLIERS` — each name is **both** the button label and the SharePoint folder,
   so it must match the library exactly), 1–3 photos of the papers and 1–10 of the truck.

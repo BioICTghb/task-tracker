@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+{% set c = counts %}
+{% set total = c.done + c.started + c.open %}
+
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+  <div>
+    <h1 class="h4 mb-0" id="dash-date">{{ today }}</h1>
+    <div class="text-muted small">08:00 – 16:00 shift</div>
+  </div>
+  <a href="/publish" class="btn btn-primary">Publish tasks</a>
+</div>
+
+{# Only shown when something actually needs attention: a strip that is always
+   there stops being read. #}
+{% for a in alerts %}
+<div class="alert alert-{{ a.level }} py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <span>{{ a.text }}</span>
+  <a href="{{ a.href }}" class="small">{{ a.link }} &rarr;</a>
+</div>
+{% endfor %}
+
+{# 1. Jobs — the first question of the morning. #}
+<div class="row g-3 mb-2">
+  <div class="col-6 col-lg-3"><div class="kpi ok">
+    <div class="n">{{ c.done }}</div><div class="l">Completed today</div></div></div>
+  <div class="col-6 col-lg-3"><div class="kpi warn">
+    <div class="n">{{ c.started }}</div><div class="l">In progress</div></div></div>
+  <div class="col-6 col-lg-3"><div class="kpi">
+    <div class="n">{{ c.open }}</div><div class="l">Still open</div></div></div>
+  <div class="col-6 col-lg-3"><div class="kpi {{ 'bad' if c.stale }}">
+    <div class="n">{{ c.stale }}</div><div class="l">Open &gt; 7 days</div></div></div>
+</div>
+
+{% if total %}
+<div class="mb-4">
+  <div class="progress" style="height:.5rem;">
+    <div class="progress-bar bg-success" style="width:{{ (c.done / total * 100)|round(1) }}%"></div>
+    <div class="progress-bar bg-warning" style="width:{{ (c.started / total * 100)|round(1) }}%"></div>
+  </div>
+  <div class="small text-muted mt-1">
+    {{ c.done }} of {{ total }} jobs done · {{ c.started }} running · {{ c.open }} not started
+  </div>
+</div>
+{% endif %}
+
+<div class="row g-3">
+
+  <div class="col-lg-7">
+    <div class="card h-100"><div class="card-body">
+      <div class="d-flex justify-content-between mb-2">
+        <span class="card-h">Still in progress</span>
+        <a href="/manage/tasks" class="small">All jobs &rarr;</a>
+      </div>
+      {% for j in started %}
+      <div class="row-line">
+        <span>
+          <span class="dot {{ 'bg-danger' if j.days_open and j.days_open >= 7 else 'bg-warning' }}"></span>
+          {{ j.title }}
+          {% if j.daily_of %}<span class="badge text-bg-success ms-1">DAILY</span>{% endif %}
+          {% if j.is_extra %}<span class="badge text-bg-info ms-1">EXTRA</span>{% endif %}
+          {% if j.is_rent %}<span class="badge text-bg-primary ms-1">RENT</span>{% endif %}
+        </span>
+        <span class="small text-nowrap ps-2 {{ 'text-danger' if j.days_open and j.days_open >= 7 else 'text-muted' }}">
+          {{ j.started_by or "—" }}{% if j.days_open %} · {{ j.days_open }}d{% endif %}
+        </span>
+      </div>
+      {% else %}
+      <div class="text-muted small">Nothing is running right now.</div>
+      {% endfor %}
+      {% if started_total > started|length %}
+      <div class="small text-muted mt-2">+{{ started_total - started|length }} more</div>
+      {% endif %}
+    </div></div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card h-100"><div class="card-body">
+      <div class="d-flex justify-content-between mb-2">
+        <span class="card-h">On shift right now</span>
+        <a href="/shifts" class="small">Shifts &rarr;</a>
+      </div>
+      {% for s in on_now %}
+      <div class="row-line">
+        <span><span class="dot bg-success"></span>{{ s.name }}</span>
+        <span class="text-muted small text-nowrap ps-2">{{ s.start }} · {{ '%.1f'|format(s.hours) }}h</span>
+      </div>
+      {% else %}
+      <div class="text-muted small">Nobody is clocked in.</div>
+      {% endfor %}
+      {# Rostered but not clocked in: the half of the question that is easy to miss. #}
+      {% for m in missing %}
+      <div class="row-line text-muted">
+        <span><span class="dot bg-secondary"></span>{{ m.name }}</span>
+        <span class="small text-nowrap ps-2">{{ m.shift }} · not clocked in</span>
+      </div>
+      {% endfor %}
+      <div class="small text-muted mt-2">
+        {{ on_now|length }} on the floor · {{ rostered_count }} rostered today
+      </div>
+    </div></div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card h-100"><div class="card-body">
+      <div class="d-flex justify-content-between mb-2">
+        <span class="card-h">Trucks today</span>
+        <a href="/trucks" class="small">All trucks &rarr;</a>
+      </div>
+      {% for d in trucks %}
+      <div class="row-line">
+        <span>
+          <span class="dot {{ {'done':'bg-success','failed':'bg-danger','uploading':'bg-info'}.get(d.upload_state,'bg-warning') }}"></span>
+          <strong>{{ d.truck_number }}</strong>
+          <span class="text-muted">{{ d.supplier }}</span>
+        </span>
+        <span class="small text-nowrap ps-2 {{ 'text-danger' if d.upload_state == 'failed' else 'text-muted' }}">
+          {{ d.created_at|string|truncate(16, True, '') }} ·
+          {% if d.upload_state == 'failed' %}upload failed
+          {% elif d.upload_state == 'done' %}{{ d.photos|length }} photos
+          {% else %}{{ d.photos|length }}/{{ d.expected }} uploading{% endif %}
+        </span>
+      </div>
+      {% else %}
+      <div class="text-muted small">No trucks recorded today.</div>
+      {% endfor %}
+    </div></div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card h-100"><div class="card-body">
+      <div class="card-h mb-2">Go to</div>
+      <div class="row g-2">
+        <div class="col-4"><a href="/manage/tasks" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>Edit tasks</span></a></div>
+        <div class="col-4"><a href="/schedule" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
+          <span>Schedule</span></a></div>
+        <div class="col-4"><a href="/shifts" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+          <span>Shifts</span></a></div>
+        <div class="col-4"><a href="/report" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>Report</span></a></div>
+        <div class="col-4"><a href="/admin" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5M17 11h5"/></svg>
+          <span>Operators</span></a></div>
+        <div class="col-4"><a href="/trucks" class="icon-tile icon-tile-sm">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 7h12v9H1z"/><path d="M13 10h4.5l3.5 3.5V16H13z"/><circle cx="6" cy="18.5" r="1.8"/><circle cx="17.5" cy="18.5" r="1.8"/></svg>
+          <span>Trucks</span></a></div>
+      </div>
+    </div></div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block page_script %}
+<script>
+// Spell the date the way the operator list does, in the browser's locale.
+document.getElementById("dash-date").textContent =
+  new Date().toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long" });
+</script>
+{% endblock %}
