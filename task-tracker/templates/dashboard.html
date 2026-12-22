@@ -18,14 +18,14 @@
 {% for a in alerts %}
 <div class="alert alert-{{ a.level }} py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
   <span>{{ a.text }}</span>
-  <a href="{{ a.href }}" class="small">{{ a.link }} &rarr;</a>
+  {% if a.href %}<a href="{{ a.href }}" class="small">{{ a.link }} &rarr;</a>{% endif %}
 </div>
 {% endfor %}
 
 {# 1. Jobs — the first question of the morning. #}
 <div class="row g-3 mb-2">
   <div class="col-6 col-lg-3"><div class="kpi ok">
-    <div class="n">{{ c.done }}</div><div class="l">Completed today</div></div></div>
+    <div class="n">{{ c.done }}</div><div class="l">Completed today{% if c.trucks %} (incl. {{ c.trucks }} truck{{ '' if c.trucks == 1 else 's' }}){% endif %}</div></div></div>
   <div class="col-6 col-lg-3"><div class="kpi warn">
     <div class="n">{{ c.started }}</div><div class="l">In progress</div></div></div>
   <div class="col-6 col-lg-3"><div class="kpi">

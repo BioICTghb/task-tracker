@@ -38,7 +38,7 @@
   <div>
     <div class="fw-semibold mb-2">Status — {{ span }} · {{ summary.total }} task{{ '' if summary.total == 1 else 's' }}</div>
     {% for s in summary.segments %}{% if s.count %}
-    <div class="small mb-1"><span class="pie-key" style="background:{{ s.color }}"></span>{{ s.label }}: <strong>{{ s.count }}</strong> ({{ '%.0f'|format(s.pct) }}%)</div>
+    <div class="small mb-1"><span class="pie-key" style="background:{{ s.color }}"></span>{{ s.label }}: <strong>{{ s.count }}</strong> ({{ '%.0f'|format(s.pct) }}%){% if s.trucks %}, incl. {{ s.trucks }} truck{{ '' if s.trucks == 1 else 's' }}{% endif %}</div>
     {% endif %}{% endfor %}
   </div>
 </div>

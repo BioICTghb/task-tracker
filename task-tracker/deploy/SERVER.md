@@ -49,9 +49,16 @@ Database changes apply themselves when the app starts.
 
 ## Backup and restore
 
-Every night `~/backups` gets a checked copy of the database (`dev-<date>.db`, kept 30 days)
-and any new photos. Photos deleted in the app stay in the backup. It is on the **same
-disk**, so it covers mistakes and corruption, not the loss of the VM.
+Every night `~/backups` gets a checked copy of the database (`dev-<date>.db`, the newest 3
+are kept) and any new photos. `offsite_backup.py` then copies both to the file share and
+reads the database back to compare. Photos are one copy, not three, and photos deleted in
+the app stay in it.
+
+The share folder is `BACKUP_SMB_DIR` in `~/.roster.env`, using the login in that file. Only
+administrators may have access: the database holds wages. If that account's password
+changes, update it there, or this copy, the roster import and the HR export all stop. A
+failed backup, or none for two days, shows on the manager dashboard; details are in
+`backup.log`. If the VM is lost, copy the files back from the share.
 
 Restore a day's database:
 

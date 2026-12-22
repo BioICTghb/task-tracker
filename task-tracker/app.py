@@ -8,6 +8,7 @@ Photos are stored on disk under uploads/YYYY/MM/DD/.
 Designed and developed by Sébastien Poncelet.
 Copyright (c) Sébastien Poncelet. All rights reserved.
 """
+import json
 import os
 import re
 import math
@@ -41,7 +42,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.11.2"
+APP_VERSION = "1.11.3"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -623,6 +624,7 @@ def create_app():
         # state - the same rule the report uses, so the two never disagree.
         done = db.query("SELECT COUNT(*) AS n FROM tasks WHERE is_daily=0 "
                         "AND DATE(completed_at)=%s", (today,), one=True)["n"]
+        trucks_done = count_trucks_done(today, today)
         open_n = db.query("SELECT COUNT(*) AS n FROM tasks WHERE is_daily=0 "
                           "AND status='open' AND on_hold=0", one=True)["n"]
         started = fetch_started()
@@ -665,10 +667,13 @@ def create_app():
                            "text": "%d truck %s could not be uploaded to SharePoint."
                                    % (stuck, "delivery" if stuck == 1 else "deliveries"),
                            "href": "/trucks", "link": "Trucks"})
+        warning = backup_warning()
+        if warning:
+            alerts.append({"level": "danger", "text": warning})
 
         return {
             "today": today,
-            "counts": {"done": done, "started": len(started), "open": open_n,
+            "counts": {"done": done + trucks_done, "trucks": trucks_done, "started": len(started), "open": open_n,
                        "stale": len(stale)},
             "started": started[:6],
             "started_total": len(started),
@@ -1022,6 +1027,23 @@ def create_app():
                            (hexv.lower(), label))
 
     seed_shift_colors()
+
+    def backup_warning():
+        """Why last night's backup needs attention, or None. No file: not set up here."""
+        path = os.path.expanduser(os.environ.get("BACKUP_DIR", "~/backups")) + "/status.json"
+        try:
+            with open(path, encoding="utf-8") as f:
+                last = json.load(f)
+            age = datetime.now() - datetime.fromisoformat(last["at"])
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError):
+            return "The backup status cannot be read."
+        if not last.get("ok"):
+            return last.get("summary") or "The nightly backup failed."
+        if age > timedelta(days=2):
+            return "No backup has been made for %d days." % age.days
+        return None
 
     def last_import_run():
         return db.query("SELECT ran_at, ok, summary, warnings FROM import_runs "
@@ -1618,7 +1640,8 @@ def create_app():
     def report_summary(d_from, d_to):
         """Status breakdown of the day's tasks, with SVG pie slices, so the manager
         sees done/started/open/extra at a glance. Scope = tasks created that day OR
-        completed that day, so completions of carried-over jobs are counted."""
+        completed that day, so completions of carried-over jobs are counted. Trucks
+        that were stopped count as completed too."""
         rows = db.query(
             "SELECT is_extra, is_rent, status, COUNT(*) AS n FROM tasks "
             "WHERE is_daily=0 AND (DATE(created_at) BETWEEN %s AND %s "
@@ -1636,10 +1659,13 @@ def create_app():
                 counts["Started"] += r["n"]
             else:
                 counts["Open"] += r["n"]
+        trucks_done = count_trucks_done(d_from, d_to)
+        counts["Completed"] += trucks_done
         colors = {"Completed": "#198754", "Started": "#ffc107", "Open": "#6c757d", "Extra": "#0dcaf0"}
         order = ["Completed", "Started", "Open", "Extra"]
         total = sum(counts.values())
         segments = [{"label": k, "count": counts[k], "color": colors[k],
+                     "trucks": trucks_done if k == "Completed" else 0,
                      "pct": (counts[k] / total * 100 if total else 0)} for k in order]
 
         # Build SVG pie slice paths (radius 88, centred at 90,90; start at top).
@@ -1700,6 +1726,13 @@ def create_app():
                                shift_data=shift_rows(d_from, d_to),
                                trucks=truck_rows(d_from, d_to),
                                d_from=d_from, d_to=d_to)
+
+    def count_trucks_done(d_from, d_to):
+        """Stopped trucks count as completed jobs, on the day truck_rows() lists them."""
+        return db.query(
+            "SELECT COUNT(*) AS n FROM truck_deliveries WHERE status='completed' "
+            "AND DATE(COALESCE(finished_at, created_at)) BETWEEN %s AND %s",
+            (d_from, d_to), one=True)["n"]
 
     def truck_rows(d_from, d_to, limit=None):
         """Deliveries in a date range, newest first, each with its photos.

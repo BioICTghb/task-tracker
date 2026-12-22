@@ -276,7 +276,8 @@ not affect the live site.
   08:00–16:00 shift. `static/js/trucks.js` merges the cached list with the outbox so it
   works offline. Truck photos carry a `photo_key` and the *server* numbers them, so two
   phones can't overwrite each other. In-progress trucks are never date-filtered;
-  stopped ones count on the day they stopped, like jobs.
+  stopped ones count on the day they stopped, like jobs, and are
+  included in Completed on the dashboard and report (`count_trucks_done()`).
 - **Incoming trucks** (backend and SharePoint): truck number, supplier (one of
   `TRUCK_SUPPLIERS` — each name is **both** the dropdown label and the SharePoint folder,
   so it must match the library exactly), 1–3 photos of the papers and 0–20 of the truck.
@@ -320,5 +321,7 @@ not affect the live site.
 Tunnel `tasktracker` (id `59f22012-df09-427d-9598-10c75ac735e5`) → `127.0.0.1:5000`.
 `1033`/`530` = tunnel down; `502` = app down. Health: `/healthz` → `{"ok":true}`.
 Server runbook (deploy, cron, troubleshooting, restore, rebuild): `task-tracker/deploy/SERVER.md`.
-**Backup**: `deploy/backup.sh` nightly to `~/backups` on the VM: a checked database copy per
-day (30 days) and all photos, never deleting any. Same disk, so not a copy for a lost VM.
+**Backup**: `deploy/backup.sh` nightly to `~/backups` on the VM, then `offsite_backup.py` copies
+it to `BACKUP_SMB_DIR` on the file share (admin-only folder: the database holds wages). The
+newest **3** databases are kept in both places; photos are one copy and are never deleted. A
+failed or missing backup shows on the dashboard (`backup_warning()`, from `status.json`).
