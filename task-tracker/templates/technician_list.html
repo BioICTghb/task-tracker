@@ -31,7 +31,7 @@
    operators who live on site) and transport. With no Rent tile the Truck tile
    simply falls into the empty bottom-left slot, so the grid never has a hole.
    The Truck tile swaps the page to the truck list (#trucks). There, Extra job
-   becomes Start truck and the Truck tile becomes Job list. #}
+   becomes Start truck, the Truck tile becomes Job list, and shift and Rent hide. #}
 <div class="tile-grid mb-3">
   <button id="shift-btn" class="icon-tile tile-shift">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
@@ -311,8 +311,10 @@ function applyView() {
   const trucks = location.hash === "#trucks";
   for (const [id, show] of [["truck-view", trucks], ["job-view", !trucks],
                             ["btn-start-truck", trucks], ["btn-extra", !trucks],
-                            ["btn-jobs", trucks], ["btn-truck", !trucks]]) {
-    document.getElementById(id).classList.toggle("d-none", !show);
+                            ["btn-jobs", trucks], ["btn-truck", !trucks],
+                            ["shift-btn", !trucks], ["btn-rent", !trucks]]) {
+    const el = document.getElementById(id);      // no Rent tile for most operators
+    if (el) el.classList.toggle("d-none", !show);
   }
 }
 // The two tiles share one spot, so a stuttering tap would flip straight back.

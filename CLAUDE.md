@@ -253,7 +253,7 @@ not affect the live site.
   unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
 - **Truck workflow** (start → stop, 1.9.0): the Truck tile swaps `/tech` to `#trucks`, a
   view of the same page where Extra job becomes **Start truck** and Truck becomes **Job
-  list**. Start (`/tech/truck`) takes number, supplier and 1–3 papers and runs the clock;
+  list** (shift and Rent are hidden there). Start (`/tech/truck`) takes number, supplier and 1–3 papers and runs the clock;
   Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–10
   optional photos, so forgetting the photos never leaves a truck running. Any operator can
   stop any truck; the earliest tap wins. `created_at` is the start, `finished_at` the stop,
