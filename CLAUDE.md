@@ -252,7 +252,7 @@ not affect the live site.
   something in it (refused roster import, failed truck upload). Role routing is
   unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
 - **Incoming trucks** (`Truck` tile → `/tech/truck`): truck number, supplier (one of
-  `TRUCK_SUPPLIERS` — each name is **both** the button label and the SharePoint folder,
+  `TRUCK_SUPPLIERS` — each name is **both** the dropdown label and the SharePoint folder,
   so it must match the library exactly), 1–3 photos of the papers and 1–10 of the truck.
   Nothing is queued until **Send**, so backing out of a half-filled form leaves no orphan.
   Send queues a `truck` outbox item followed by its `truckphoto` items; `sync.js` drains

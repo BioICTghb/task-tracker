@@ -39,17 +39,18 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.2"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
 
-# Incoming-truck suppliers. Each name is BOTH the label on the operator's button
+# Incoming-truck suppliers. Each name is BOTH the label in the operator's dropdown
 # and the folder it is filed under in the SharePoint library, so they must match
 # the folders there exactly — a typo files a delivery into a new folder nobody
 # looks in. Override with TRUCK_SUPPLIERS="A,B,C" when the list grows.
 TRUCK_SUPPLIERS = [s.strip() for s in os.environ.get(
-    "TRUCK_SUPPLIERS", "Bradford incoming,Penrith incoming").split(",") if s.strip()]
+    "TRUCK_SUPPLIERS", "Bradford incoming,Penrith incoming,"
+    "Poland incoming,Germany incoming").split(",") if s.strip()]
 # How many photos the form accepts per slot: (minimum, maximum).
 TRUCK_PAPERS_RANGE = (1, 3)
 TRUCK_PHOTOS_RANGE = (1, 10)
