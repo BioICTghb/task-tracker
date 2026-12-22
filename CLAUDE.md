@@ -93,8 +93,8 @@ not affect the live site.
   day), hours per operator, and the rostered hours beside the worked ones. Auto-closed
   shifts are badged so those times are read as approximate. "On shift right now" is
   queried separately from the date range — a night shift begun yesterday is still on
-  the floor today. `shift_rows()` feeds both this page and the report's **Shifts worked**
-  section (shared partial `_shift_table.html`, placed ahead of the photos).
+  the floor today. `shift_rows()` feeds both this page (tiles + list) and the report's
+  **Shifts worked** section (`_shift_table.html`, placed ahead of the photos).
 - **@-mention** (`manager.html` publish box): typing `@` opens an operator autocomplete
   anchored at the caret (a hidden mirror `div` computes the `@`'s pixel position — textareas
   expose no caret coords). Filters as you type; ↑/↓ navigate, Tab/Enter or click select,
@@ -241,6 +241,12 @@ not affect the live site.
   flagged. `schedule_seen_at` is baselined **when the account is created** (plus a
   startup backfill for existing rows) — do not go back to baselining on first view:
   an operator who hadn't opened the app yet then had their first real change swallowed.
+- **Look of the manager pages**: the dashboard is the reference (`.kpi`, `.card-h`,
+  `.row-line`). Every page must be readable in **both** themes: use Bootstrap's theme
+  variables, never a fixed light or dark colour. Roster colours are passed as `--c` and
+  mixed into the theme background, so any colour from the spreadsheet stays readable.
+  On `/manage/tasks` each row is its own form; the page warns before a submit would
+  discard edits in other rows.
 - **Manager dashboard** (`/`, `dashboard.html`): the landing page for manager-level
   roles. It used to be the publish box, which told a manager nothing on opening the app;
   publishing moved to `/publish` and the nav's Home now means the dashboard. Order is

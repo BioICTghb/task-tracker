@@ -40,7 +40,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -835,12 +835,22 @@ def create_app():
                 }
                 for d in dates
             ]
-            weeks.append({"week_start": wstart.isoformat(), "table": table})
+            end = dates[-1]
+            weeks.append({
+                "table": table, "number": wstart.isocalendar()[1],
+                "label": "%d %s – %d %s" % (wstart.day, wstart.strftime("%b"),
+                                            end.day, end.strftime("%b")),
+                "past": end.isoformat() < today_local(),
+            })
+        # Fold away the weeks that are over, but not when looking back at a month
+        # that is over altogether: then they are what was asked for.
+        fold_past = not all(w["past"] for w in weeks)
 
         prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
         next_month = (year + 1, 1) if month == 12 else (year, month + 1)
         return render_template(
-            "schedule.html", columns=cols, weeks=weeks,
+            "schedule.html", columns=cols, weeks=weeks, fold_past=fold_past,
+            today=today_local(),
             operator_accounts=db.query(
                 "SELECT id, display_name FROM users WHERE role='technician' AND active=1 "
                 "ORDER BY display_name"),
@@ -1354,7 +1364,12 @@ def create_app():
     def shifts_page():
         """Who is clocked in now, and the shifts worked over a date range."""
         d_from, d_to = parse_range()
-        return render_template("shifts.html", d_from=d_from, d_to=d_to,
+        colors = shift_colors_map()
+        rostered = sum(1 for c in db.query(
+            "SELECT c.color FROM schedule_cells c JOIN schedule_columns s ON s.position=c.col_index "
+            "WHERE s.retired=0 AND c.work_date BETWEEN %s AND %s", (d_from, d_to))
+            if schedule_shift_label(c["color"], colors))
+        return render_template("shifts.html", d_from=d_from, d_to=d_to, rostered=rostered,
                                **shift_rows(d_from, d_to))
 
     @app.route("/api/schedule-ack", methods=["POST"])

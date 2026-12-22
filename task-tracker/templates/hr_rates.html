@@ -12,45 +12,36 @@
 {% if msg %}<div class="alert alert-success py-2">{{ msg }}</div>{% endif %}
 
 <form method="post" action="/hr/rates">
-  <table class="table align-middle" style="max-width:40rem">
-    <thead class="table-light">
-      <tr><th>Operator</th><th style="width:10rem">Rate / hour</th>
-          <th style="width:7rem">On payroll</th><th>Last changed</th></tr>
-    </thead>
-    <tbody>
-      {% for o in operators %}
-      <tr>
-        <td>{{ o.display_name }}</td>
-        <td>
-          <div class="input-group input-group-sm">
-            <span class="input-group-text">&euro;</span>
-            {# Left blank = unchanged, so a half-filled form can't wipe a rate. #}
-            <input name="rate_{{ o.id }}" value="{{ '%.2f'|format(o.rate) if o.rate is not none else '' }}"
-                   class="form-control" inputmode="decimal" placeholder="—">
-          </div>
-        </td>
-        <td>
-          {# Unticked posts nothing; the form lists everyone, so absence means off. #}
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" name="payroll_{{ o.id }}"
-                   value="1" id="payroll_{{ o.id }}" {{ 'checked' if o.on_payroll }}>
-            <label class="form-check-label small text-muted" for="payroll_{{ o.id }}">
-              {{ 'paid' if o.on_payroll else 'not paid' }}</label>
-          </div>
-        </td>
-        <td class="small text-muted">
-          {%- if o.updated_at %}{{ o.updated_at }}{% if o.updated_by %} by {{ o.updated_by }}{% endif %}
-          {%- else %}never set{% endif -%}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <button class="btn btn-primary">Save rates</button>
+  <div class="row g-3">
+    {% for o in operators|sort(attribute='on_payroll', reverse=True) %}
+    <div class="col-12 col-sm-6 col-lg-4 col-xl-3">
+      <div class="kpi rate-card {{ 'off' if not o.on_payroll else 'warn' if o.rate is none }}">
+        <label class="fw-semibold mb-2" for="rate_{{ o.id }}">{{ o.display_name }}</label>
+        <div class="input-group mb-2">
+          <span class="input-group-text">&euro;</span>
+          {# Left blank = unchanged, so a half-filled form can't wipe a rate. #}
+          <input name="rate_{{ o.id }}" id="rate_{{ o.id }}" value="{{ '%.2f'|format(o.rate) if o.rate is not none else '' }}"
+                 class="form-control" inputmode="decimal" placeholder="Not set">
+          <span class="input-group-text">/ hour</span>
+        </div>
+        {# Unticked posts nothing; the form lists everyone, so absence means off. #}
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" role="switch" name="payroll_{{ o.id }}"
+                 value="1" id="payroll_{{ o.id }}" {{ 'checked' if o.on_payroll }}>
+          <label class="form-check-label" for="payroll_{{ o.id }}">On payroll</label>
+        </div>
+        <div class="small text-muted mt-1">
+          {%- if o.updated_at %}Changed {{ (o.updated_at|string)[:10] }}{% if o.updated_by %} by {{ o.updated_by }}{% endif %}
+          {%- else %}Never set{% endif -%}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <button class="btn btn-primary mt-3">Save rates</button>
 </form>
 
-<hr class="my-4">
-
+<div class="card mt-4"><div class="card-body">
 <h2 class="h5 mb-1">Weekly hours</h2>
 <p class="text-muted small mb-2">
   Every Tuesday morning the workbook for the week that just ended is placed in
@@ -75,6 +66,7 @@
   in, and a day off (ADV, FD, Sick, SOL) is credited as {{ absence_hours }} h of holiday pay with
   the code shown in column K.
 </p>
+</div></div>
 
 <p class="text-muted small mt-3">
   An empty box leaves that rate as it was. Unticking <strong>On payroll</strong> keeps

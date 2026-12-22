@@ -122,19 +122,85 @@
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
-/* Work schedule grid: spreadsheet-like paste target. Text stays black on top of
-   any shift color (readable regardless of light/dark mode); unplanned (no
-   color) cells always stay white, not the theme's dark surface. */
-.schedule-grid td[contenteditable] {
-  min-height: 2rem;
-  cursor: text;
-  background-color: #fff;
-  color: #000;
+/* Shared look, light and dark. Bootstrap's own versions of these are either a
+   white slab on the dark theme or too faint to read on one of the two. */
+.table > .table-light {
+  --bs-table-bg: transparent; --bs-table-color: var(--bs-secondary-color);
+  --bs-table-border-color: var(--bs-border-color);
 }
-.schedule-grid td[contenteditable]:focus {
-  outline: 2px solid #0d6efd;
-  outline-offset: -2px;
+.badge.text-bg-light {
+  background: var(--bs-tertiary-bg) !important; color: var(--bs-body-color) !important;
 }
+.btn-outline-secondary {
+  --bs-btn-color: var(--bs-body-color);
+  --bs-btn-hover-bg: var(--bs-secondary-bg); --bs-btn-hover-color: var(--bs-body-color);
+}
+[data-bs-theme="dark"] {
+  .text-danger { color: #ea868f !important; }
+  .text-success { color: #75b798 !important; }
+  .btn-outline-danger { --bs-btn-color: #ea868f; --bs-btn-border-color: #ea868f; }
+  .btn-outline-primary { --bs-btn-color: #6ea8fe; --bs-btn-border-color: #6ea8fe; }
+  .badge.text-bg-dark { outline: 1px solid #6c757d; }
+}
+
+/* Schedule. --c is the colour from the spreadsheet. It is only ever mixed into the
+   theme's own background, so the text stays readable for any colour in either theme. */
+.schedule-grid { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: .85rem; }
+.schedule-grid td, .shift-key { border-radius: .35rem; }
+.schedule-grid td { background: var(--bs-tertiary-bg); text-align: center; height: 1.9rem; padding: 0 .35rem; }
+.schedule-grid td.shift, .shift-key {
+  background: color-mix(in srgb, var(--c) 26%, var(--bs-body-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 65%, var(--bs-secondary-color));
+}
+.shift-key { padding: .1rem .6rem; }
+.schedule-grid th { font-weight: 500; color: var(--bs-secondary-color); background: var(--bs-body-bg); }
+.schedule-grid thead th { text-align: center; padding: .4rem .25rem; line-height: 1.2; vertical-align: bottom; overflow-wrap: anywhere; }
+.schedule-grid thead th.off { font-style: italic; }
+.schedule-grid tbody th { white-space: nowrap; padding-right: .5rem; position: sticky; left: 0; }
+.schedule-grid .today th { color: var(--bs-link-color); font-weight: 700; }
+.schedule-grid .today td { outline: 2px solid var(--bs-primary); }
+.schedule-wrap { overflow-x: auto; }
+/* Names stay in view while scrolling. Needs the wrapper not to scroll itself, so
+   only where the table fits. */
+@media (min-width: 992px) {
+  .schedule-wrap { overflow: visible; }
+  .schedule-grid { table-layout: fixed; }
+  .schedule-grid th:first-child { width: 6.5rem; }
+  .schedule-grid thead th { position: sticky; top: 0; z-index: 1; box-shadow: 0 0 0 3px var(--bs-body-bg); }
+}
+
+/* Edit tasks: one editable row per task, stacked on a phone. */
+.task-row {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; align-items: start;
+  padding: .6rem 0; border-top: 1px solid var(--bs-border-color); scroll-margin-top: 1rem;
+}
+.task-row textarea { resize: none; overflow: hidden; }
+.task-row-head { display: none; }
+.task-row-saved { box-shadow: -.5rem 0 0 var(--bs-card-bg), calc(-.5rem - 3px) 0 0 var(--bs-success); }
+.row-menu { position: relative; }
+.row-menu summary { list-style: none; }
+.row-menu summary::-webkit-details-marker { display: none; }
+.row-menu-box {
+  position: absolute; left: 0; top: calc(100% + .25rem); z-index: 5; min-width: 9rem;
+  display: grid; padding: .25rem; border-radius: .5rem;
+  background: var(--bs-body-bg); border: 1px solid var(--bs-border-color);
+  box-shadow: var(--bs-box-shadow);
+}
+.row-menu-box .btn { text-align: left; }
+.row-menu-box .btn:hover { background: var(--bs-secondary-bg); }
+@media (min-width: 992px) {
+  .task-row { grid-template-columns: 5.5rem 1fr 12.5rem 12.5rem 5.25rem; }
+  .task-row label > span { display: none; }
+  .task-row-head { display: grid; border-top: 0; padding: .4rem 0; }
+  .task-row-head + .task-row { border-top: 0; }
+  .row-menu-box { left: auto; right: 0; }
+}
+
+/* Shifts: day, times and hours line up from row to row. */
+.shift-times { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 .75rem; font-size: .875rem; text-align: right; white-space: nowrap; }
+@media (min-width: 576px) { .shift-times { display: grid; grid-template-columns: 6rem 8rem 8rem; } }
+
+.rate-card.off { border-style: dashed; }
 
 /* Operator dashboard: avatar, icon action tiles, schedule week scroller + chips */
 .dashboard-greeting {

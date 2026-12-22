@@ -28,7 +28,7 @@
           </div>
           {% if last_import.warnings %}
           <details class="mt-1">
-            <summary class="text-warning">warnings</summary>
+            <summary class="text-warning-emphasis">warnings</summary>
             <pre class="small mb-0">{{ last_import.warnings }}</pre>
           </details>
           {% endif %}
@@ -161,34 +161,41 @@
   </p>
 </details>
 
+<div class="d-flex flex-wrap gap-2 mb-3 small">
+  {% for sc in shift_colors|unique(attribute='label') %}
+  <span class="shift-key" style="--c:{{ sc.hex }}">{{ sc.label }}</span>
+  {% endfor %}
+</div>
+
 {% for week in weeks %}
-<div class="mb-4">
-  <div class="fw-semibold small mb-1">Week of {{ week.table[0].date }}</div>
-  <div class="table-responsive">
-    <table class="table table-bordered table-sm align-middle schedule-grid">
-      <thead class="table-light">
+<details class="{{ 'mb-1' if week.past and fold_past else 'mb-4' }}" {{ 'open' if not (week.past and fold_past) }}>
+  <summary class="mb-2"><span class="fw-semibold">Week {{ week.number }}</span>
+    <span class="text-muted small">{{ week.label }}</span></summary>
+  <div class="schedule-wrap">
+    <table class="schedule-grid">
+      <thead>
         <tr>
-          <th style="min-width:110px;">Day</th>
+          <th scope="col"><span class="visually-hidden">Day</span></th>
           {% for c in columns %}
-          <th style="min-width:110px;" class="{{ 'text-muted fst-italic' if c.retired }}"
+          <th scope="col" class="{{ 'off' if c.retired }}"
               title="{% if c.user_id %}shifts go to this operator's app{% else %}not linked to an account - pushes to nobody{% endif %}">
-            {{ c.label }}{% if not c.user_id %} <span class="text-muted">*</span>{% endif %}
+            {{ c.label }}{% if not c.user_id %} *{% endif %}
           </th>
           {% endfor %}
         </tr>
       </thead>
       <tbody>
         {% for row in week.table %}
-        <tr>
-          <th class="table-light">{{ row.label }}</th>
+        <tr class="{{ 'today' if row.date == today }}">
+          <th scope="row">{{ row.label }}</th>
           {% for cell in row.cells %}
-          <td {% if cell.color %}style="background-color: {{ cell.color }};"{% endif %}>{{ cell.text }}</td>
+          <td {% if cell.color %}class="shift" style="--c:{{ cell.color }}"{% endif %}>{{ cell.text }}</td>
           {% endfor %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</details>
 {% endfor %}
 {% endblock %}
