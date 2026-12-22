@@ -74,7 +74,7 @@ not affect the live site.
   is a current state, so it shows every unfinished job whenever it began (oldest first,
   with an "Open for" age, ≥7 days in red). Don't re-add a date range to `fetch_started()`.
 - Roles: `manager` + `developer` are manager-level (`MANAGER_ROLES`); `technician` = operator;
-  `hr` sees **only** `/hr/rates`. `developer` deliberately has access to everything.
+  `hr` sees **only** `/hr/rates` and `/trucks`. `developer` deliberately has access to everything.
   Wages are limited to `RATE_ROLES` (`hr` + `developer`) — a plain `manager` cannot see
   them, and rates live in their own `pay_rates` table so they never ride along in
   ordinary user queries or appear on any other page. Nav is gated on the injected
@@ -252,9 +252,10 @@ not affect the live site.
   something in it (refused roster import, failed truck upload). Role routing is
   unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
 - **Truck approval + notifications** (1.10.0): `status` runs waiting → approved → started →
-  completed. `created_at` is the **arrival**, `unload_started_at` the start of unloading
+  completed, or waiting → **rejected** (NOT OK: off site, never unloaded, not counted as
+  completed; `finished_at`/`finished_by` hold the refusal, and "OK after all" reverses it). `created_at` is the **arrival**, `unload_started_at` the start of unloading
   (NULL = from before this step, then timed from arrival); waiting and unloading are shown
-  as two times. Approvers: `MANAGER_ROLES`, the `transport` role (sees only `/trucks`), and
+  as two times. Approvers: `TRUCK_ROLES` (managers, `transport`, which sees only `/trucks`, and `hr`), and
   anyone with `users.truck_approver`. Unloading is **locked until approved** (409, kept in
   the outbox). Approving itself is online-only, never queued. Status `started` on create is
   1.9 phones' queues; keep accepting it.

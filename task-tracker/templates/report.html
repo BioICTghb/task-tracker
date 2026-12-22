@@ -121,7 +121,7 @@
         <td>{{ d.created_at|string|truncate(16, True, '', 0) }}</td>
         <td>{{ d.waited or "—" }}</td>
         <td>{{ d.duration or "—" }}{% if d.status != 'completed' %}
-          <span class="badge text-bg-warning">{{ d.status_label|lower }}</span>{% endif %}</td>
+          <span class="badge text-bg-{{ 'dark' if d.status == 'rejected' else 'warning' }}">{{ d.status_label|lower }}</span>{% endif %}</td>
         <td>{{ d.created_by or "—" }}</td>
         <td>
           {% if d.photos %}

@@ -10,7 +10,7 @@
       <div>
         <span class="h5 me-2">{{ d.truck_number }}</span>
         <span class="badge text-bg-secondary">{{ d.supplier }}</span>
-        {% if d.status != 'completed' %}<span class="badge text-bg-{{ {'waiting':'danger','approved':'primary'}.get(d.status,'warning') }}">{{ d.status_label }}</span>{% endif %}
+        {% if d.status != 'completed' %}<span class="badge text-bg-{{ {'waiting':'danger','approved':'primary','rejected':'dark'}.get(d.status,'warning') }}">{{ d.status_label }}</span>{% endif %}
         <div class="mt-1">
           {% if d.waited %}Waiting <strong>{{ d.waited }}</strong>{% endif %}
           {% if d.waited and d.duration %} · {% endif %}
@@ -21,12 +21,17 @@
         Arrived {{ d.created_at|string|truncate(16, True, '', 0) }}{% if d.created_by %} · {{ d.created_by }}{% endif %}
         {% if d.approved_at %}<br>Approved {{ d.approved_at|string|truncate(16, True, '', 0) }} · {{ d.approved_by }}{% endif %}
         {% if d.unload_started_at %}<br>Unloading {{ d.unload_started_at|string|truncate(16, True, '', 0) }}{% if d.unload_started_by %} · {{ d.unload_started_by }}{% endif %}{% endif %}
-        {% if d.finished_at %}<br>Stopped {{ d.finished_at|string|truncate(16, True, '', 0) }}{% if d.finished_by %} · {{ d.finished_by }}{% endif %}{% endif %}
+        {% if d.finished_at %}<br>{{ 'Not approved' if d.status == 'rejected' else 'Stopped' }} {{ d.finished_at|string|truncate(16, True, '', 0) }}{% if d.finished_by %} · {{ d.finished_by }}{% endif %}{% endif %}
       </div>
     </div>
 
     {% if d.status == 'waiting' and can_approve %}
-    <button type="button" class="btn btn-success btn-lg w-100 mb-3 approve" data-key="{{ d.client_key }}">Approve truck {{ d.truck_number }}</button>
+    <div class="d-flex gap-3 mb-3">
+      <button type="button" class="btn btn-success btn-lg w-50 answer" data-key="{{ d.client_key }}" data-number="{{ d.truck_number }}" data-answer="ok">OK</button>
+      <button type="button" class="btn btn-outline-danger btn-lg w-50 answer" data-key="{{ d.client_key }}" data-number="{{ d.truck_number }}" data-answer="nok">NOT OK</button>
+    </div>
+    {% elif d.status == 'rejected' and can_approve %}
+    <button type="button" class="btn btn-outline-success btn-sm mb-3 answer" data-key="{{ d.client_key }}" data-number="{{ d.truck_number }}" data-answer="undo">OK after all</button>
     {% endif %}
 
     <div class="mb-2 small">
@@ -97,9 +102,9 @@
 {% for d in in_progress %}{{ truck_card(d) }}{% endfor %}
 {% endif %}
 
-<h2 class="h5">Unloaded: {{ span }}</h2>
+<h2 class="h5">Finished: {{ span }}</h2>
 {% if not deliveries %}
-  <p class="text-muted">No trucks unloaded for {{ span }}.</p>
+  <p class="text-muted">No trucks finished for {{ span }}.</p>
 {% endif %}
 
 {% for d in deliveries %}{{ truck_card(d) }}{% endfor %}
@@ -108,18 +113,23 @@
 {% block page_script %}
 <script src="{{ url_for('static', filename='js/notify.js') }}?v={{ asset_v }}"></script>
 <script>
-document.querySelectorAll(".approve").forEach((btn) => btn.addEventListener("click", async () => {
-  btn.disabled = true;
+document.querySelectorAll(".answer").forEach((btn) => btn.addEventListener("click", async () => {
+  const { key, number, answer } = btn.dataset;
+  // OK is one tap; the two that are hard to take back ask first.
+  if (answer === "nok" && !confirm(`Truck ${number} is NOT OK? It will not be unloaded.`)) return;
+  if (answer === "undo" && !confirm(`Approve truck ${number} after all?`)) return;
+  const row = btn.parentElement.querySelectorAll(".answer");
+  row.forEach((b) => { b.disabled = true; });
   try {
     const res = await fetch("/api/trucks/approve", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_key: btn.dataset.key }),
+      body: JSON.stringify({ client_key: key, ok: answer !== "nok", undo: answer === "undo" }),
     });
     if (!res.ok) throw new Error("server said " + res.status);
     location.reload();
   } catch (e) {
-    alert("Not approved. Check your connection and try again.");
-    btn.disabled = false;
+    alert("Your answer was not saved. Check your connection and try again.");
+    row.forEach((b) => { b.disabled = false; });
   }
 }));
 // Keep an open page current: reload once a truck arrives or moves on.
@@ -129,7 +139,7 @@ async function check() {
   try {
     const res = await fetch("/api/trucks");
     if (!res.ok) return;
-    const live = (await res.json()).filter((t) => t.status !== "completed");
+    const live = (await res.json()).filter((t) => !["completed", "rejected"].includes(t.status));
     if (live.length !== Object.keys(seen).length
         || live.some((t) => seen[t.client_key] !== t.status)) location.reload();
   } catch (e) { /* offline */ }

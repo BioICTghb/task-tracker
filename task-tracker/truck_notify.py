@@ -2,6 +2,7 @@
 
 A truck arrives   -> everyone whose "arrived" setting is on.
 It is approved    -> the operator who registered it, plus operators working now.
+It is not OK      -> the same operators, once.
 10 minutes later  -> one reminder, only for people on 'sound', and only while the
                      truck is still waiting (or still not being unloaded).
 
@@ -157,7 +158,7 @@ def run(now=None):
 
     with application.app.app_context():
         now = now or application.now_local().replace(tzinfo=None)
-        trucks = db.query("SELECT * FROM truck_deliveries WHERE status IN ('waiting','approved') "
+        trucks = db.query("SELECT * FROM truck_deliveries WHERE status IN ('waiting','approved','rejected') "
                           "ORDER BY created_at")
         if not trucks or not configured():
             return 0
@@ -168,9 +169,10 @@ def run(now=None):
 
         for d in trucks:
             waiting = d["status"] == "waiting"
-            if now - parse(d["created_at"] if waiting else d["approved_at"]) > MAX_AGE:
+            kind, since = {"waiting": ("arrived", "created_at"), "approved": ("ready", "approved_at"),
+                           "rejected": ("rejected", "finished_at")}[d["status"]]
+            if now - parse(d[since]) > MAX_AGE:
                 continue
-            kind = "arrived" if waiting else "ready"
             log_rows = {(n["user_id"], n["kind"]): n["sent_at"] for n in db.query(
                 "SELECT user_id, kind, sent_at FROM truck_notices WHERE delivery_id=%s", (d["id"],))}
             for u in users:
@@ -181,7 +183,7 @@ def run(now=None):
                     continue
                 first = log_rows.get((u["id"], kind))
                 reminder = bool(first)
-                if reminder and (mode != "sound" or (u["id"], kind + "_again") in log_rows
+                if reminder and (kind == "rejected" or mode != "sound" or (u["id"], kind + "_again") in log_rows
                                  or now - parse(first) < REMIND_AFTER):
                     continue
                 sent, _ = send_to_user(db, u["id"], message(d, u, waiting, reminder, mode))
@@ -202,6 +204,9 @@ def message(d, user, waiting, reminder, mode):
         title = ("Truck %s is still waiting for approval" if reminder
                  else "Truck %s has arrived") % number
         body = " · ".join(x for x in (d["supplier"], d["created_by"], at) if x)
+    elif d["status"] == "rejected":
+        title = "Truck %s is NOT approved" % number
+        body = "Do not unload · " + d["supplier"]
     else:
         title = ("Truck %s is approved but not started yet" if reminder
                  else "Truck %s is approved") % number

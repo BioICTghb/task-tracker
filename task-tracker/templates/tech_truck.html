@@ -116,7 +116,7 @@ document.getElementById("btn-send").addEventListener("click", async () => {
   const startedMs = Date.now();
   const number = document.getElementById("truck-number").value.trim();
   const running = (await TT.trucks.list()).some(
-    (t) => t.status !== "completed" && t.truck_number === number);
+    (t) => TT.trucks.onSite(t) && t.truck_number === number);
   if (running && !confirm(`Truck ${number} is already on site. Add it again?`)) {
     btn.disabled = false;
     return;

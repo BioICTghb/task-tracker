@@ -19,7 +19,11 @@
 
   <div id="papers" class="truck-thumbs mb-3"></div>
 
-  <button id="btn-approve" class="btn btn-success big-btn w-100 d-none">APPROVE</button>
+  <div id="rejected" class="alert alert-danger h5 d-none">NOT APPROVED. Do not unload this truck.</div>
+  <div id="answer" class="d-flex gap-3 d-none">
+    <button id="btn-approve" class="btn btn-success big-btn w-50">OK</button>
+    <button id="btn-reject" class="btn btn-outline-danger big-btn w-50">NOT OK</button>
+  </div>
   <button id="btn-start" class="btn btn-success big-btn w-100 d-none">START UNLOADING</button>
   <button id="btn-stop" class="btn btn-danger big-btn w-100 d-none">STOP TRUCK</button>
 
@@ -63,7 +67,6 @@ function render() {
   $("truck-missing").classList.toggle("d-none", !!truck);
   if (!truck) return;
   const st = truck.status;
-  const running = st !== "completed";
   $("truck-number").textContent = truck.truck_number;
   $("truck-meta").textContent = truck.supplier + (truck.started_by ? " · " + truck.started_by : "");
   $("truck-time").textContent = TT.trucks.duration(truck);
@@ -72,8 +75,10 @@ function render() {
       st === "waiting" ? `waiting for approval, arrived ${since}`
     : st === "approved" ? `approved${truck.approved_by ? " by " + truck.approved_by : ""}, arrived ${since}`
     : st === "started" ? "unloading since " + since
+    : st === "rejected" ? `refused ${TT.trucks.clock(truck.endMs)}, arrived ${since}`
     : `${TT.trucks.clock(truck.startMs)} to ${TT.trucks.clock(truck.endMs)}`;
-  $("btn-approve").classList.toggle("d-none", !(st === "waiting" && CAN_APPROVE));
+  $("rejected").classList.toggle("d-none", st !== "rejected");
+  $("answer").classList.toggle("d-none", !(st === "waiting" && CAN_APPROVE));
   $("btn-start").classList.toggle("d-none", st !== "approved");
   $("btn-stop").classList.toggle("d-none", st !== "started");
   // The papers matter to whoever decides, and before unloading.
@@ -83,7 +88,7 @@ function render() {
     $("papers").innerHTML = papers.map((p) =>
       `<a href="/uploads/${encodeURI(p)}" target="_blank" rel="noopener"><img src="/uploads/${encodeURI(p)}" alt="Papers"></a>`).join("");
   }
-  $("photo-step").classList.toggle("d-none", running);
+  $("photo-step").classList.toggle("d-none", st !== "completed");
 
   const total = (truck.photos || 0) + shots.length;
   $("truck-count").textContent = total;
@@ -110,21 +115,24 @@ async function refresh() {
   await reload();
 }
 
-$("btn-approve").addEventListener("click", async () => {
-  $("btn-approve").disabled = true;
+async function answer(yes) {
+  if (!yes && !confirm(`Truck ${truck.truck_number} is NOT OK? It will not be unloaded.`)) return;
+  $("btn-approve").disabled = $("btn-reject").disabled = true;
   $("truck-msg").innerHTML = "";
   let ok = false;
   try {
     ok = (await fetch("/api/trucks/approve", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_key: KEY }),
+      body: JSON.stringify({ client_key: KEY, ok: yes }),
     })).ok;
   } catch (e) { /* no connection */ }
-  if (!ok) $("truck-msg").innerHTML = '<div class="alert alert-danger">Not approved: ' +
+  if (!ok) $("truck-msg").innerHTML = '<div class="alert alert-danger">Not saved: ' +
     'no answer from the server. Check your connection and try again.</div>';
   await refresh();
-  $("btn-approve").disabled = false;
-});
+  $("btn-approve").disabled = $("btn-reject").disabled = false;
+}
+$("btn-approve").addEventListener("click", () => answer(true));
+$("btn-reject").addEventListener("click", () => answer(false));
 
 // Start unloading, or stop. Queued on the phone first, so both work with no signal.
 async function step(btn, kind, url, tappedMs, changes) {

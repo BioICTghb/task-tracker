@@ -43,7 +43,7 @@
     <span class="text-muted">{{ current_user.name }}{% if current_user.role != 'technician' %} ·
       {{ role_labels.get(current_user.role, current_user.role) }}{% endif %}
       {% if real_role == 'developer' and view_as != 'developer' %}
-        <span class="badge text-bg-warning ms-1">viewing as {{ role_labels.get(view_as, view_as)|lower }}</span>
+        <span class="badge text-bg-warning ms-1">viewing as {{ role_labels.get(view_as, view_as)|lower|replace('hr', 'HR') }}</span>
       {% endif %}
     </span>
     <span>
@@ -67,7 +67,7 @@
                 onchange="this.form.submit()" aria-label="View the app as">
           {% for r in view_as_roles %}
           <option value="{{ r }}" {{ 'selected' if r == view_as }}>
-            View as {{ role_labels.get(r, r)|lower }}</option>
+            View as {{ role_labels.get(r, r)|lower|replace('hr', 'HR') }}</option>
           {% endfor %}
         </select>
       </form>

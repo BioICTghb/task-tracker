@@ -287,12 +287,14 @@ load();
 const TRUCK_BADGE = {
   waiting: ["secondary", "WAITING FOR APPROVAL"], approved: ["primary", "READY TO UNLOAD"],
   started: ["warning", "UNLOADING"], completed: ["success", "DONE"],
+  rejected: ["danger", "NOT APPROVED"],
 };
 function truckCard(t) {
-  const running = t.status !== "completed";
+  const running = TT.trucks.onSite(t);
   const [color, label] = TRUCK_BADGE[t.status] || ["secondary", t.status];
   const photos = t.photos ? ` · ${t.photos} photo${t.photos === 1 ? "" : "s"}` : "";
-  const sub = [t.supplier, (t.status === "started" ? "since " : running ? "arrived " : "stopped ") +
+  const sub = [t.supplier, (t.status === "started" ? "since " : running ? "arrived "
+               : t.status === "rejected" ? "refused " : "stopped ") +
                TT.trucks.clock(running ? t.startMs : t.endMs), t.started_by]
     .filter(Boolean).map(esc).join(" · ") + photos + (t.pending ? " · not synced" : "");
   return `<a href="/tech/truck/stop#${encodeURIComponent(t.client_key)}" class="task-card card text-decoration-none">
@@ -306,7 +308,7 @@ function truckCard(t) {
 }
 async function renderTrucks() {
   const rows = await TT.trucks.list();
-  const running = rows.filter((t) => t.status !== "completed").length;
+  const running = rows.filter(TT.trucks.onSite).length;
   document.getElementById("truck-sub").textContent = running ? `${running} on site` : "";
   document.getElementById("truck-list").innerHTML = rows.map(truckCard).join("")
     || '<div class="text-muted">No trucks on site.</div>';

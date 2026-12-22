@@ -3,12 +3,15 @@
  * is still in the outbox laid over it, so a truck started or stopped with no
  * signal shows up straight away. Exposed as window.TT.trucks.
  *
- * status: waiting (for approval) -> approved -> started (unloading) -> completed.
+ * status: waiting (for approval) -> approved -> started (unloading) -> completed,
+ * or waiting -> rejected (not OK). onSite() is false for the last two.
  * startMs is the start of the phase it is in: arrival while waiting or approved,
  * unloading after that. Times are on this phone's clock.
  */
 (function () {
   const LS = "tt-trucks";
+
+  const onSite = (t) => t.status !== "completed" && t.status !== "rejected";
 
   function cached() {
     try { return JSON.parse(localStorage.getItem(LS) || "[]"); } catch (e) { return []; }
@@ -54,9 +57,9 @@
       if (i.kind === "truckphoto" && i.slot === "truck") t.photos += 1;
     }
     // What an operator can act on first, longest on top; then recently stopped.
-    const order = { approved: 0, started: 1, waiting: 2, completed: 3 };
+    const order = { approved: 0, started: 1, waiting: 2, completed: 3, rejected: 3 };
     return rows.sort((a, b) => order[a.status] - order[b.status]
-      || (a.status === "completed" ? (b.endMs || 0) - (a.endMs || 0) : a.startMs - b.startMs));
+      || (!onSite(a) ? (b.endMs || 0) - (a.endMs || 0) : a.startMs - b.startMs));
   }
 
   async function queuedKeys() {
@@ -82,7 +85,7 @@
       const [y, mo, d, h, mi] = r.started_at.split(/[- T:]/).map(Number);
       // A running truck counts from the server's elapsed time, so a phone with
       // the wrong clock still shows the right duration.
-      const running = r.status !== "completed";
+      const running = onSite(r);
       const startMs = running
         ? Date.now() - (r.seconds || 0) * 1000
         : new Date(y, mo - 1, d, h, mi).getTime();
@@ -107,5 +110,5 @@
   }
 
   window.TT = window.TT || {};
-  window.TT.trucks = { list, refresh, remember, duration, clock };
+  window.TT.trucks = { list, refresh, remember, duration, clock, onSite };
 })();
