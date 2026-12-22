@@ -39,7 +39,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.9.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -673,7 +673,8 @@ def create_app():
             "on_now": shifts["open_now"],
             "missing": missing,
             "rostered_count": len(rostered.get("entries", [])),
-            "trucks": truck_rows(today, today),
+            "trucks": open_truck_rows() + [d for d in truck_rows(today, today)
+                                           if d["status"] != "started"],
             "alerts": alerts,
         }
 
@@ -1517,9 +1518,15 @@ def create_app():
 
     @app.route("/tech/truck")
     def tech_truck():
-        """Incoming-truck form. Fully client-side so it works with no signal:
-        everything is queued in the outbox and drained by sync.js."""
+        """Start a truck: number, supplier, papers. Fully client-side so it works
+        with no signal: everything is queued in the outbox and drained by sync.js."""
         return render_template("tech_truck.html", suppliers=TRUCK_SUPPLIERS)
+
+    @app.route("/tech/truck/stop")
+    def tech_truck_stop():
+        """Stop a truck, then optionally add photos. The truck's client_key is in
+        the URL fragment, so one cached page serves every truck offline."""
+        return render_template("tech_truck_stop.html")
 
     _JOB_SELECT = """
             SELECT t.id, t.title, t.status, t.created_at, t.started_at, t.completed_at,
@@ -1700,15 +1707,41 @@ def create_app():
     def truck_rows(d_from, d_to, limit=None):
         """Deliveries in a date range, newest first, each with its photos.
 
-        Keyed on when the truck was recorded, not when it finished uploading: the
-        arrival is the fact a manager is looking for, and an upload that is still
-        retrying must not make the delivery disappear from the day it happened.
+        Keyed on the day it was stopped, like jobs (the start day while it is still
+        running, or for old rows without a stop), so a truck that runs past midnight
+        doesn't vanish from today. Never on the upload: one that is still retrying
+        must not make the delivery disappear from the day it happened.
         """
         rows = db.query(
-            "SELECT * FROM truck_deliveries WHERE DATE(created_at) BETWEEN %s AND %s "
+            "SELECT * FROM truck_deliveries "
+            "WHERE DATE(COALESCE(finished_at, created_at)) BETWEEN %s AND %s "
             "ORDER BY created_at DESC" + (" LIMIT %d" % int(limit) if limit else ""),
             (d_from, d_to),
         )
+        return with_truck_details(rows)
+
+    def open_truck_rows():
+        """Every truck still being unloaded, longest first. Not date-filtered:
+        one started before midnight is still on the yard today."""
+        return with_truck_details(db.query(
+            "SELECT * FROM truck_deliveries WHERE status='started' ORDER BY created_at"))
+
+    def truck_dt(value):
+        try:
+            return datetime.strptime(str(value)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+
+    def truck_seconds(row):
+        """Real time from start to stop (or to now). Unlike jobs this is not cut to
+        the 08:00-16:00 shift: trucks unload at night. None when never timed."""
+        start = truck_dt(row["created_at"])
+        end = (now_local().replace(tzinfo=None) if row["status"] == "started"
+               else truck_dt(row["finished_at"]))
+        return max(0, int((end - start).total_seconds())) if start and end else None
+
+    def with_truck_details(rows):
+        """Attach photos, counts and duration to truck_deliveries rows."""
         if not rows:
             return []
         ids = [r["id"] for r in rows]
@@ -1722,14 +1755,21 @@ def create_app():
         for r in rows:
             r["photos"] = by_delivery.get(r["id"], [])
             r["pushed_count"] = sum(1 for p in r["photos"] if p["pushed"])
-            r["expected"] = (r["papers_expected"] or 0) + (r["photos_expected"] or 0)
+            # Photos added after stopping are never announced up front.
+            r["expected"] = max(len(r["photos"]),
+                                (r["papers_expected"] or 0) + (r["photos_expected"] or 0))
+            secs = truck_seconds(r)
+            r["duration"] = ("" if secs is None else "%d min" % (secs // 60) if secs < 3600
+                             else "%dh %02dm" % (secs // 3600, secs % 3600 // 60))
         return rows
 
     @app.route("/trucks")
     @manager_required
     def trucks():
         d_from, d_to = parse_range()
-        return render_template("trucks.html", deliveries=truck_rows(d_from, d_to),
+        return render_template("trucks.html", in_progress=open_truck_rows(),
+                               deliveries=[d for d in truck_rows(d_from, d_to)
+                                           if d["status"] != "started"],
                                d_from=d_from, d_to=d_to,
                                sp_configured=sharepoint.configured())
 
@@ -1968,10 +2008,49 @@ def create_app():
         return jsonify({"id": new_id, "title": title, "status": "open"}), 201
 
     # ------------------------------------------------------------- trucks
+    @app.route("/api/trucks", methods=["GET"])
+    def api_trucks():
+        """The operators' truck list: everything in progress, plus trucks stopped
+        in the last 12 hours so photos can still be added to them."""
+        since = (now_local() - timedelta(hours=12)).strftime("%Y-%m-%d %H:%M:%S")
+        rows = open_truck_rows() + with_truck_details(db.query(
+            "SELECT * FROM truck_deliveries WHERE status='completed' AND finished_at >= %s "
+            "ORDER BY finished_at DESC", (since,)))
+        return jsonify([{
+            "client_key": r["client_key"], "truck_number": r["truck_number"],
+            "supplier": r["supplier"], "status": r["status"],
+            "started_by": r["created_by"], "started_at": str(r["created_at"])[:16],
+            "seconds": truck_seconds(r),
+            "photos": sum(1 for p in r["photos"] if p["slot"] == "truck"),
+        } for r in rows])
+
+    @app.route("/api/trucks/finish", methods=["POST"])
+    def api_finish_truck():
+        """Stop a truck. Body: {client_key, timestamp} - the tap time, not the sync
+        time. The earliest tap wins, whichever phone syncs first; a replay changes
+        nothing.
+        409 = the start hasn't synced yet; sync.js keeps the stop queued."""
+        data = request.get_json(silent=True) or {}
+        key = (data.get("client_key") or "").strip()
+        if not key:
+            return jsonify({"error": "client_key required"}), 400
+        row = db.query("SELECT id, created_at FROM truck_deliveries WHERE client_key=%s",
+                       (key,), one=True)
+        if not row:
+            return jsonify({"error": "truck not started yet"}), 409
+        # Two phones' clocks can disagree; a truck never stops before it started.
+        finished = max(parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
+                       str(row["created_at"])[:19])
+        db.execute("UPDATE truck_deliveries SET status='completed', finished_at=%s, "
+                   "finished_by=%s WHERE id=%s AND (finished_at IS NULL OR finished_at > %s)",
+                   (finished, (current_user() or {}).get("name"), row["id"], finished))
+        return jsonify({"ok": True, "id": row["id"]})
+
     @app.route("/api/trucks", methods=["POST"])
     def api_create_truck():
         """Record an incoming truck. Body: {client_key, truck_number, supplier,
-        timestamp, papers_expected, photos_expected}.
+        timestamp, papers_expected, photos_expected, status}. status 'started' runs
+        the clock; without it this is a pre-1.9 one-step submission, already done.
 
         Idempotent on client_key: the phone mints it before anything is sent, so a
         submission replayed from the offline queue returns the same delivery
@@ -1994,18 +2073,20 @@ def create_app():
 
         new_id = db.execute(
             "INSERT INTO truck_deliveries (client_key, truck_number, supplier, "
-            "created_by, created_at, papers_expected, photos_expected) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "created_by, created_at, papers_expected, photos_expected, status) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             (key, number, supplier, (current_user() or {}).get("name"),
              parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
              int(data.get("papers_expected") or 0),
-             int(data.get("photos_expected") or 0)),
+             int(data.get("photos_expected") or 0),
+             "started" if data.get("status") == "started" else "completed"),
         )
         return jsonify({"id": new_id}), 201
 
     @app.route("/api/trucks/photo", methods=["POST"])
     def api_upload_truck_photo():
-        """multipart: client_key, slot ('papers'|'truck'), idx, photo, timestamp.
+        """multipart: client_key, slot ('papers'|'truck'), photo, timestamp, and
+        either photo_key (the server numbers it) or idx (the phone did).
 
         A 409 means the delivery itself hasn't synced yet — sync.js keeps the
         photo queued and retries, rather than dropping it.
@@ -2018,7 +2099,8 @@ def create_app():
             idx = int(request.form.get("idx", "0"))
         except ValueError:
             idx = 0
-        if idx < 1:
+        photo_key = re.sub(r"[^A-Za-z0-9-]", "", request.form.get("photo_key", ""))[:60]
+        if idx < 1 and not photo_key:
             return jsonify({"error": "invalid idx"}), 400
 
         row = db.query("SELECT id FROM truck_deliveries WHERE client_key=%s",
@@ -2033,12 +2115,31 @@ def create_app():
 
         ts = parse_ts(request.form.get("timestamp"))
         rel_dir, abs_dir = photo_dir_for(ts)
-        filename = "truck%d_%s%d.jpg" % (delivery_id, slot, idx)
+        filename = "truck%d_%s%s.jpg" % (delivery_id, slot,
+                                         "_" + photo_key if photo_key else idx)
         rel_path = os.path.join(rel_dir, filename).replace("\\", "/")
         file.save(os.path.join(abs_dir, filename))
         normalize_to_jpeg(os.path.join(abs_dir, filename))
+        taken = ts.strftime("%Y-%m-%d %H:%M:%S")
 
-        if db.IS_SQLITE:
+        if photo_key:
+            # Next free number in the slot. A replay finds its own key and stops;
+            # two uploads racing for one number trip UNIQUE and try the next.
+            for attempt in range(10):
+                if db.query("SELECT 1 FROM truck_photos WHERE photo_key=%s",
+                            (photo_key,), one=True):
+                    break
+                n = db.query("SELECT MAX(idx) AS n FROM truck_photos WHERE delivery_id=%s "
+                             "AND slot=%s", (delivery_id, slot), one=True)["n"] or 0
+                try:
+                    db.execute("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, "
+                               "taken_at, photo_key) VALUES (%s,%s,%s,%s,%s,%s)",
+                               (delivery_id, slot, n + 1, rel_path, taken, photo_key))
+                    break
+                except Exception:
+                    if attempt == 9:
+                        raise
+        elif db.IS_SQLITE:
             sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
                    "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(delivery_id, slot, idx) "
                    "DO UPDATE SET file_path=excluded.file_path, taken_at=excluded.taken_at, "
@@ -2047,8 +2148,8 @@ def create_app():
             sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
                    "VALUES (%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
                    "file_path=VALUES(file_path), taken_at=VALUES(taken_at), pushed=0")
-        db.execute(sql, (delivery_id, slot, idx, rel_path,
-                         ts.strftime("%Y-%m-%d %H:%M:%S")))
+        if not photo_key:
+            db.execute(sql, (delivery_id, slot, idx, rel_path, taken))
         # A re-uploaded photo has to go up again, so a delivery already marked
         # done drops back to pending rather than leaving SharePoint stale.
         db.execute("UPDATE truck_deliveries SET upload_state='pending' "

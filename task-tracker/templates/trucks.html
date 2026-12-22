@@ -3,45 +3,19 @@
 {% set span = d_from if is_single else d_from ~ " to " ~ d_to %}
 {% block title %}Trucks — {{ span }}{% endblock %}
 
-{% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 no-print gap-2">
-  <h1 class="h3 mb-0">Trucks</h1>
-  <form method="get" class="d-flex flex-wrap align-items-end gap-2">
-    <div>
-      <label class="form-label small mb-0">From</label>
-      <input type="date" name="from" value="{{ d_from }}" class="form-control">
-    </div>
-    <div>
-      <label class="form-label small mb-0">To</label>
-      <input type="date" name="to" value="{{ d_to }}" class="form-control">
-    </div>
-    <button class="btn btn-primary">View</button>
-  </form>
-</div>
-
-{% if not sp_configured %}
-<div class="alert alert-warning">
-  <strong>SharePoint is not configured on this server.</strong>
-  Deliveries and their photos are being recorded here, but nothing is being sent
-  to the transports library. Add <code>~/.sharepoint.env</code> on the VM and the
-  queue will drain on its own — nothing is lost in the meantime.
-</div>
-{% endif %}
-
-{% if not deliveries %}
-  <p class="text-muted">No trucks recorded for {{ span }}.</p>
-{% endif %}
-
-{% for d in deliveries %}
+{% macro truck_card(d) %}
 <div class="card mb-3">
   <div class="card-body">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
       <div>
         <span class="h5 me-2">{{ d.truck_number }}</span>
         <span class="badge text-bg-secondary">{{ d.supplier }}</span>
+        {% if d.status == 'started' %}<span class="badge text-bg-warning">IN PROGRESS</span>{% endif %}
+        {% if d.duration %}<span class="fw-semibold ms-1">{{ d.duration }}</span>{% endif %}
       </div>
       <div class="text-end small text-muted">
-        {{ d.created_at }}<br>{{ d.created_by or "—" }}
+        Started {{ d.created_at|string|truncate(16, True, '', 0) }}{% if d.created_by %} · {{ d.created_by }}{% endif %}
+        {% if d.finished_at %}<br>Stopped {{ d.finished_at|string|truncate(16, True, '', 0) }}{% if d.finished_by %} · {{ d.finished_by }}{% endif %}{% endif %}
       </div>
     </div>
 
@@ -78,5 +52,43 @@
     {% endif %}
   </div>
 </div>
-{% endfor %}
+{% endmacro %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 no-print gap-2">
+  <h1 class="h3 mb-0">Trucks</h1>
+  <form method="get" class="d-flex flex-wrap align-items-end gap-2">
+    <div>
+      <label class="form-label small mb-0">From</label>
+      <input type="date" name="from" value="{{ d_from }}" class="form-control">
+    </div>
+    <div>
+      <label class="form-label small mb-0">To</label>
+      <input type="date" name="to" value="{{ d_to }}" class="form-control">
+    </div>
+    <button class="btn btn-primary">View</button>
+  </form>
+</div>
+
+{% if not sp_configured %}
+<div class="alert alert-warning">
+  <strong>SharePoint is not configured on this server.</strong>
+  Deliveries and their photos are being recorded here, but nothing is being sent
+  to the transports library. Add <code>~/.sharepoint.env</code> on the VM and the
+  queue will drain on its own — nothing is lost in the meantime.
+</div>
+{% endif %}
+
+{# Not date-filtered: a truck started yesterday can still be on the yard. #}
+{% if in_progress %}
+<h2 class="h5">In progress now ({{ in_progress|length }})</h2>
+{% for d in in_progress %}{{ truck_card(d) }}{% endfor %}
+{% endif %}
+
+<h2 class="h5">Unloaded: {{ span }}</h2>
+{% if not deliveries %}
+  <p class="text-muted">No trucks unloaded for {{ span }}.</p>
+{% endif %}
+
+{% for d in deliveries %}{{ truck_card(d) }}{% endfor %}
 {% endblock %}

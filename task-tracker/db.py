@@ -228,12 +228,22 @@ def _sqlite_init_schema(conn):
         # is a mistake worth warning about, while this is a decision. Defaults to 1,
         # so nobody drops off payroll unless somebody says so.
         "ALTER TABLE users ADD COLUMN on_payroll INTEGER NOT NULL DEFAULT 1",
+        # A truck is started (papers in, clock running) and later stopped. The
+        # default is 'completed' on purpose: rows from before the split, and
+        # one-step submissions still queued on a phone, were already unloaded.
+        "ALTER TABLE truck_deliveries ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'",
+        "ALTER TABLE truck_deliveries ADD COLUMN finished_at TIMESTAMP",
+        "ALTER TABLE truck_deliveries ADD COLUMN finished_by TEXT",
+        # Minted on the phone per photo. The server numbers keyed photos itself,
+        # so two phones adding to one truck can't overwrite each other.
+        "ALTER TABLE truck_photos ADD COLUMN photo_key TEXT",
     ):
         try:
             conn.execute(ddl)
         except Exception:
             pass  # column already present
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_client_key ON tasks(client_key)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_truck_photo_key ON truck_photos(photo_key)")
     conn.commit()
 
 

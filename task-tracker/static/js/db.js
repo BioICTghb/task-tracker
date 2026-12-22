@@ -119,7 +119,14 @@
         supplier: item.supplier,
         papers_expected: item.papers_expected,
         photos_expected: item.photos_expected,
-        timestamp: new Date().toISOString(),
+        status: item.status,
+        timestamp: item.timestamp || new Date().toISOString(),
+      }));
+    },
+    // Stop a truck. Queued behind its start, so it can never arrive first.
+    async queueTruckStop(clientKey, timestamp) {
+      return tx("outbox", "readwrite", (s) => s.add({
+        kind: "truckstop", client_key: clientKey, timestamp: timestamp,
       }));
     },
     async queueTruckPhoto(item) {
@@ -128,6 +135,7 @@
         client_key: item.client_key,
         slot: item.slot,
         idx: item.idx,
+        photo_key: item.photo_key,
         buffer: item.buffer,
         timestamp: new Date().toISOString(),
       }));

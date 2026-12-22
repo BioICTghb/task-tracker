@@ -251,11 +251,23 @@ not affect the live site.
   `display_name` are different strings. The alert strip renders only when there is
   something in it (refused roster import, failed truck upload). Role routing is
   unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
-- **Incoming trucks** (`Truck` tile → `/tech/truck`): truck number, supplier (one of
+- **Truck workflow** (start → stop, 1.9.0): the Truck tile swaps `/tech` to `#trucks`, a
+  view of the same page where Extra job becomes **Start truck** and Truck becomes **Job
+  list**. Start (`/tech/truck`) takes number, supplier and 1–3 papers and runs the clock;
+  Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–10
+  optional photos, so forgetting the photos never leaves a truck running. Any operator can
+  stop any truck; the earliest tap wins. `created_at` is the start, `finished_at` the stop,
+  `status` started/completed (default completed: older rows and pre-1.9 submissions still
+  queued on a phone were one-step). Duration is **real elapsed time**, not cut to the
+  08:00–16:00 shift. `static/js/trucks.js` merges the cached list with the outbox so it
+  works offline. Truck photos carry a `photo_key` and the *server* numbers them, so two
+  phones can't overwrite each other. In-progress trucks are never date-filtered;
+  stopped ones count on the day they stopped, like jobs.
+- **Incoming trucks** (backend and SharePoint): truck number, supplier (one of
   `TRUCK_SUPPLIERS` — each name is **both** the dropdown label and the SharePoint folder,
-  so it must match the library exactly), 1–3 photos of the papers and 1–10 of the truck.
-  Nothing is queued until **Send**, so backing out of a half-filled form leaves no orphan.
-  Send queues a `truck` outbox item followed by its `truckphoto` items; `sync.js` drains
+  so it must match the library exactly), 1–3 photos of the papers and 0–10 of the truck.
+  Nothing is queued until **Start truck**, so backing out of a half-filled form leaves no orphan.
+  It queues a `truck` outbox item followed by its `truckphoto` items; `sync.js` drains
   the outbox in order, so the delivery always reaches the server first. The phone may be
   offline throughout and can never know the delivery's id, so **photos carry the
   `client_key`, not an id**, and the server resolves it — a photo whose delivery hasn't
@@ -263,8 +275,8 @@ not affect the live site.
   replayed submission idempotent (`truck_deliveries.client_key` is UNIQUE).
   Upload to SharePoint is **never done in the request**: an operator must not wait on
   Microsoft, and a dead share must not cost the delivery. `truck_push.py` runs from cron
-  every minute (flock'd), and only once **all** the photos the operator said he was
-  sending have arrived — half a truck in SharePoint looks complete and isn't; after
+  every minute (flock'd). The papers go up as soon as **all** the announced ones have
+  arrived; photos added after stopping follow in a later run. After
   `INCOMPLETE_GRACE_HOURS` (6) it sends what there is rather than nothing. Files are named
   `<date>_<time>_<slot><n>.jpg` because a folder named after a truck number is reused the
   next time that truck comes, and plain `papers1.jpg` would overwrite the previous visit.

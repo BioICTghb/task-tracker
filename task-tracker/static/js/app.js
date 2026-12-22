@@ -92,6 +92,7 @@
     if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable)) return true;
     const chooser = document.getElementById("photo-source");
     if (chooser && chooser.offsetParent !== null) return true;   // photo chooser is open
+    if (window.hasUnsavedPhotos && window.hasUnsavedPhotos()) return true;  // truck pages
     return false;
   }
 

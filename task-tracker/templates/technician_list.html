@@ -29,7 +29,9 @@
 
 {# Four equal tiles, two per row: shift clock, extra job, rent (only for the
    operators who live on site) and transport. With no Rent tile the Truck tile
-   simply falls into the empty bottom-left slot, so the grid never has a hole. #}
+   simply falls into the empty bottom-left slot, so the grid never has a hole.
+   The Truck tile swaps the page to the truck list (#trucks). There, Extra job
+   becomes Start truck and the Truck tile becomes Job list. #}
 <div class="tile-grid mb-3">
   <button id="shift-btn" class="icon-tile tile-shift">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
@@ -41,6 +43,10 @@
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
     <span>Extra job</span>
   </button>
+  <a id="btn-start-truck" class="icon-tile d-none" href="/tech/truck">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    <span>Start truck</span>
+  </a>
 
   {% if show_rent %}
   <button id="btn-rent" class="icon-tile">
@@ -49,11 +55,23 @@
   </button>
   {% endif %}
 
-  <a id="btn-truck" class="icon-tile tile-truck" href="/tech/truck">
+  <button id="btn-truck" class="icon-tile tile-truck">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 7h12v9H1z"></path><path d="M13 10h4.5l3.5 3.5V16H13z"></path><circle cx="6" cy="18.5" r="1.8"></circle><circle cx="17.5" cy="18.5" r="1.8"></circle></svg>
     <span>Truck</span>
-  </a>
+    <span id="truck-sub" class="icon-tile-sub"></span>
+  </button>
+  <button id="btn-jobs" class="icon-tile d-none">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"></path></svg>
+    <span>Job list</span>
+  </button>
 </div>
+
+<div id="truck-view" class="d-none">
+  <h2 class="h5 mb-3">Trucks</h2>
+  <div id="truck-list" class="d-grid gap-3"></div>
+</div>
+
+<div id="job-view">
 
 <div id="my-schedule-card" class="card mb-3 d-none">
   <div class="card-body py-2">
@@ -79,9 +97,11 @@
 <div id="task-list" class="d-grid gap-3">
   <div class="text-muted">Loading…</div>
 </div>
+</div>
 {% endblock %}
 
 {% block page_script %}
+<script src="{{ url_for('static', filename='js/trucks.js') }}?v={{ asset_v }}"></script>
 <script>
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g,
@@ -260,6 +280,55 @@ tapOnce(document.getElementById("btn-rent"),
 
 load();
 
+/* ---------------- Trucks: a second view of this page (#trucks) -------------- */
+function truckCard(t) {
+  const running = t.status === "started";
+  const photos = t.photos ? ` · ${t.photos} photo${t.photos === 1 ? "" : "s"}` : "";
+  const sub = [t.supplier, (running ? "since " : "stopped ") +
+               TT.trucks.clock(running ? t.startMs : t.endMs), t.started_by]
+    .filter(Boolean).map(esc).join(" · ") + photos + (t.pending ? " · not synced" : "");
+  return `<a href="/tech/truck/stop#${encodeURIComponent(t.client_key)}" class="task-card card text-decoration-none">
+      <div class="card-body d-flex justify-content-between align-items-center">
+        <span><span class="task-title d-block">${esc(t.truck_number)}</span>
+          <span class="small text-muted">${sub}</span></span>
+        <span class="text-end text-nowrap ps-2">
+          <span class="badge text-bg-${running ? "warning" : "success"}">${running ? "IN PROGRESS" : "DONE"}</span>
+          <span class="d-block fw-semibold mt-1">${TT.trucks.duration(t)}</span></span>
+      </div></a>`;
+}
+async function renderTrucks() {
+  const rows = await TT.trucks.list();
+  const running = rows.filter((t) => t.status === "started").length;
+  document.getElementById("truck-sub").textContent = running ? `${running} in progress` : "";
+  document.getElementById("truck-list").innerHTML = rows.map(truckCard).join("")
+    || '<div class="text-muted">No trucks in progress.</div>';
+}
+async function refreshTrucks() {
+  try { await TT.trucks.refresh(); } catch (e) { /* offline: keep the last list */ }
+  await renderTrucks();
+}
+function applyView() {
+  const trucks = location.hash === "#trucks";
+  for (const [id, show] of [["truck-view", trucks], ["job-view", !trucks],
+                            ["btn-start-truck", trucks], ["btn-extra", !trucks],
+                            ["btn-jobs", trucks], ["btn-truck", !trucks]]) {
+    document.getElementById(id).classList.toggle("d-none", !show);
+  }
+}
+// The two tiles share one spot, so a stuttering tap would flip straight back.
+let swappedAt = 0;
+function swapView(hash) {
+  if (Date.now() - swappedAt < 500) return;
+  swappedAt = Date.now();
+  location.hash = hash;
+}
+document.getElementById("btn-truck").addEventListener("click", () => swapView("trucks"));
+document.getElementById("btn-jobs").addEventListener("click", () => swapView("jobs"));
+window.addEventListener("hashchange", applyView);
+applyView();
+renderTrucks().then(refreshTrucks);
+setInterval(renderTrucks, 30000);                 // keep the running times honest
+
 /* ---------------- Shift clock: one button, start and end ------------------- */
 (function () {
   const btn = document.getElementById("shift-btn");
@@ -413,6 +482,7 @@ loadMySchedule();
 function pollIfActive() {
   if (document.visibilityState === "visible" && navigator.onLine) {
     refreshFromNetwork().catch(() => {});
+    refreshTrucks();
     loadScheduleChanges();      // surface a shift swap without a reload
   }
 }

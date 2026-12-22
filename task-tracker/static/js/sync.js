@@ -93,11 +93,12 @@
           }
           continue;
         }
-        // Incoming truck: the delivery row itself. Idempotent on client_key, so
-        // a replay returns the existing delivery rather than a second one.
-        if (item.kind === "truck") {
+        // Incoming truck: its start, and later its stop. Both idempotent on
+        // client_key. A stop answered with 409 is waiting for its start to land,
+        // so it stays queued.
+        if (item.kind === "truck" || item.kind === "truckstop") {
           try {
-            const res = await fetch("/api/trucks", {
+            const res = await fetch(item.kind === "truck" ? "/api/trucks" : "/api/trucks/finish", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -105,6 +106,7 @@
                 supplier: item.supplier, timestamp: item.timestamp,
                 papers_expected: item.papers_expected,
                 photos_expected: item.photos_expected,
+                status: item.status,
               }),
             });
             if (res.ok) {
@@ -132,7 +134,8 @@
             const fd = new FormData();
             fd.append("client_key", item.client_key);
             fd.append("slot", item.slot);
-            fd.append("idx", item.idx);
+            if (item.photo_key) fd.append("photo_key", item.photo_key);
+            else fd.append("idx", item.idx);
             fd.append("timestamp", item.timestamp);
             fd.append("photo", new Blob([item.buffer], { type: "image/jpeg" }),
                       `${item.client_key}_${item.slot}${item.idx}.jpg`);

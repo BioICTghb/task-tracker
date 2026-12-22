@@ -20,6 +20,8 @@ const SHELL = [
   "/",
   "/tech",
   "/tech/extra",
+  "/tech/truck",
+  "/tech/truck/stop",
   "/manifest.json",
   // Versioned to match exactly what the pages request (base.html appends the
   // same ?v=), so the precached copy is the one served offline.
@@ -28,6 +30,7 @@ const SHELL = [
   "/static/js/photo.js?v=__ASSET_VERSION__",
   "/static/js/sync.js?v=__ASSET_VERSION__",
   "/static/js/app.js?v=__ASSET_VERSION__",
+  "/static/js/trucks.js?v=__ASSET_VERSION__",
   "/static/icons/icon-192.svg",
   "/static/icons/icon-512.svg",
   "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css",
