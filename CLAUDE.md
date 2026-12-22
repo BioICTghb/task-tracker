@@ -274,7 +274,7 @@ not affect the live site.
 - **Truck workflow** (start → stop, 1.9.0): the Truck tile swaps `/tech` to `#trucks`, a
   view of the same page where Extra job becomes **Truck arrived** and Truck becomes **Job
   list** (shift and Rent are hidden there). Arrival (`/tech/truck`) takes number, supplier and 1–3 papers;
-  Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–10
+  Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–20
   optional photos, so forgetting the photos never leaves a truck running. Any operator can
   stop any truck; the earliest tap wins. `finished_at` is the stop; `status` defaults to completed (because older rows and pre-1.9 submissions still
   queued on a phone were one-step). Duration is **real elapsed time**, not cut to the
@@ -284,7 +284,7 @@ not affect the live site.
   stopped ones count on the day they stopped, like jobs.
 - **Incoming trucks** (backend and SharePoint): truck number, supplier (one of
   `TRUCK_SUPPLIERS` — each name is **both** the dropdown label and the SharePoint folder,
-  so it must match the library exactly), 1–3 photos of the papers and 0–10 of the truck.
+  so it must match the library exactly), 1–3 photos of the papers and 0–20 of the truck.
   Nothing is queued until **Start truck**, so backing out of a half-filled form leaves no orphan.
   It queues a `truck` outbox item followed by its `truckphoto` items; `sync.js` drains
   the outbox in order, so the delivery always reaches the server first. The phone may be

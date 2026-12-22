@@ -67,8 +67,10 @@
   // (gallery). We set/clear `capture` ourselves so both options work reliably
   // on Android and iOS, then trigger the given hidden <input type=file>.
   // On desktop we skip the prompt and open the file picker directly.
+  // data-multiple on the input allows several files, except from the camera.
   function choose(inputEl) {
     const ov = document.getElementById("photo-source");
+    inputEl.multiple = "multiple" in inputEl.dataset;
     if (!ov || !hasCamera()) {              // desktop (or markup missing)
       inputEl.removeAttribute("capture");
       inputEl.click();
@@ -81,7 +83,7 @@
       ov.removeEventListener("click", onPick);
       const which = btn.dataset.src;
       if (which === "cancel") return;
-      if (which === "camera") inputEl.setAttribute("capture", "environment");
+      if (which === "camera") { inputEl.setAttribute("capture", "environment"); inputEl.multiple = false; }
       else inputEl.removeAttribute("capture");
       inputEl.click();
     };

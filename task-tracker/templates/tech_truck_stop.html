@@ -24,10 +24,10 @@
   <button id="btn-stop" class="btn btn-danger big-btn w-100 d-none">STOP TRUCK</button>
 
   <div id="photo-step" class="d-none">
-    <div class="fw-semibold mb-2">Truck photos (optional, up to 10)</div>
-    <input type="file" id="cam-truck" accept="image/*" hidden>
+    <div class="fw-semibold mb-2">Truck photos (optional, up to 20)</div>
+    <input type="file" id="cam-truck" accept="image/*" data-multiple hidden>
     <button id="btn-truck-photo" class="btn btn-secondary big-btn w-100">
-      ADD PHOTO (<span id="truck-count">0</span>/10)
+      ADD PHOTOS (<span id="truck-count">0</span>/20)
     </button>
     <div id="truck-strip" class="photo-strip my-3"></div>
     <button id="btn-save" class="btn btn-success big-btn w-100 mb-3 d-none">SAVE PHOTOS</button>
@@ -41,16 +41,17 @@
 <script src="{{ url_for('static', filename='js/trucks.js') }}?v={{ asset_v }}"></script>
 <script>
 const KEY = decodeURIComponent(location.hash.slice(1));
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = 20;
 const CAN_APPROVE = {{ can_approve|tojson }};
 const $ = (id) => document.getElementById(id);
 
 let truck = null;
 let saving = false;
+let adding = false;       // still reading photos that were just picked
 const shots = [];          // in memory until SAVE, so a wrong picture can be removed
 
 // The 15-minute auto-refresh in app.js asks this before reloading the page.
-window.hasUnsavedPhotos = () => shots.length > 0;
+window.hasUnsavedPhotos = () => adding || shots.length > 0;
 
 function newId(prefix) {
   return prefix + ((self.crypto && crypto.randomUUID)
@@ -86,9 +87,9 @@ function render() {
 
   const total = (truck.photos || 0) + shots.length;
   $("truck-count").textContent = total;
-  $("btn-truck-photo").disabled = saving || total >= MAX_PHOTOS;
+  $("btn-truck-photo").disabled = saving || adding || total >= MAX_PHOTOS;
   $("btn-save").classList.toggle("d-none", !shots.length);
-  $("btn-save").disabled = saving;
+  $("btn-save").disabled = saving || adding;
   $("btn-done").classList.toggle("d-none", shots.length > 0);
 }
 
@@ -169,15 +170,33 @@ $("btn-stop").addEventListener("click", () => {
 $("btn-truck-photo").addEventListener("click", () => TT.photo.choose($("cam-truck")));
 $("cam-truck").addEventListener("change", async () => {
   const input = $("cam-truck");
-  const file = input.files && input.files[0];
+  const picked = Array.from(input.files || []);     // a copy: the next line empties input.files
   input.value = "";
-  if (!file) return;
-  let buffer;
-  try { buffer = await TT.photo.toJpegBuffer(file); }
-  catch (e) { buffer = await file.arrayBuffer(); }
-  shots.push({ buffer, id: newId("p-"),
-               url: URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" })) });
-  renderStrip();
+  if (!picked.length) return;
+  const files = picked.slice(0, Math.max(0, MAX_PHOTOS - (truck.photos || 0) - shots.length));
+  const msg = $("truck-msg");
+  let failed = 0;
+  adding = true;            // SAVE waits, or it would leave without the rest
+  render();
+  // One at a time: several full-size photos at once can run a phone out of memory.
+  for (let i = 0; i < files.length; i++) {
+    msg.innerHTML = `<div class="alert alert-info">Adding photo ${i + 1} of ${files.length}…</div>`;
+    try {
+      let buffer;
+      try { buffer = await TT.photo.toJpegBuffer(files[i]); }
+      catch (e) { buffer = await files[i].arrayBuffer(); }
+      shots.push({ buffer, id: newId("p-"),
+                   url: URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" })) });
+    } catch (e) { failed++; }
+    renderStrip();
+  }
+  adding = false;
+  render();
+  const left = picked.length - files.length;
+  const notes = [];
+  if (left) notes.push(`${left} photo${left === 1 ? " was" : "s were"} left out: the maximum is ${MAX_PHOTOS}.`);
+  if (failed) notes.push(`${failed} photo${failed === 1 ? "" : "s"} could not be read. Pick ${failed === 1 ? "it" : "them"} again.`);
+  msg.innerHTML = notes.length ? `<div class="alert alert-warning">${notes.join(" ")}</div>` : "";
 });
 $("truck-strip").addEventListener("click", (e) => {
   const del = e.target.closest(".photo-del");
@@ -211,7 +230,7 @@ $("btn-save").addEventListener("click", async () => {
 });
 
 document.querySelectorAll(".leave").forEach((a) => a.addEventListener("click", (e) => {
-  if (shots.length && !confirm("Leave without saving these photos?")) e.preventDefault();
+  if ((adding || shots.length) && !confirm("Leave without saving these photos?")) e.preventDefault();
 }));
 
 reload().then(refresh);
