@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Nightly backup of the database + photos. Install via cron (see DEPLOY.md step 7).
+# Nightly backup of the database and photos to ~/backups on the same server.
+# Installed in the crontab, see SERVER.md. Restoring is described there too.
 set -euo pipefail
+umask 077                       # the database holds wages and password hashes
 
-APP=/opt/task-tracker
-DEST=/var/backups/tasktracker
-STAMP=$(date +%F)
+APP="$HOME/task-tracker/task-tracker"
+DEST="$HOME/backups"
+mkdir -p "$DEST/uploads"
+exec 9>"$DEST/.lock"
+flock -n 9 || exit 0
 
-mkdir -p "$DEST"
+# A consistent copy even while the app is writing. Checked before it counts.
+NEW="$DEST/dev-$(date +%F).db"
+sqlite3 "$APP/dev.db" ".timeout 10000" ".backup '$NEW.tmp'"
+[ "$(sqlite3 "$NEW.tmp" 'PRAGMA integrity_check')" = ok ]
+mv "$NEW.tmp" "$NEW"
 
-# Consistent SQLite snapshot (safe while the app is running)
-sqlite3 "$APP/dev.db" ".backup '$DEST/dev-$STAMP.db'"
+# No --delete: a photo removed by accident stays in the backup.
+rsync -a --exclude=.thumbs "$APP/uploads/" "$DEST/uploads/"
 
-# Photos (the audit record)
-tar czf "$DEST/uploads-$STAMP.tar.gz" -C "$APP" uploads
-
-# Keep the last 30 days
-find "$DEST" -type f -mtime +30 -delete
+find "$DEST" -maxdepth 1 -name 'dev-*.db' -mtime +30 -delete
+echo "$(date '+%F %T')  ok: $(basename "$NEW"), $(find "$DEST/uploads" -type f | wc -l) photos"

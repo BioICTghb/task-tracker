@@ -11,20 +11,12 @@ import db
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def _upsert_sql():
-    if db.IS_SQLITE:
-        return (
-            "INSERT INTO schedule_cells (work_date, col_index, shift, color, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT(work_date, col_index) DO UPDATE SET shift=excluded.shift, "
-            "color=excluded.color, updated_at=excluded.updated_at"
-        )
-    return (
-        "INSERT INTO schedule_cells (work_date, col_index, shift, color, updated_at) "
-        "VALUES (%s, %s, %s, %s, %s) "
-        "ON DUPLICATE KEY UPDATE shift=VALUES(shift), color=VALUES(color), "
-        "updated_at=VALUES(updated_at)"
-    )
+UPSERT_SQL = (
+    "INSERT INTO schedule_cells (work_date, col_index, shift, color, updated_at) "
+    "VALUES (%s, %s, %s, %s, %s) "
+    "ON CONFLICT(work_date, col_index) DO UPDATE SET shift=excluded.shift, "
+    "color=excluded.color, updated_at=excluded.updated_at"
+)
 
 
 def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
@@ -49,10 +41,8 @@ def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
         "SELECT work_date, col_index, shift, color, updated_at FROM schedule_cells "
         "WHERE work_date IN (%s)" % marks, tuple(iso)
     ):
-        wd = r["work_date"] if isinstance(r["work_date"], str) else r["work_date"].isoformat()
-        prev[(wd, r["col_index"])] = r
+        prev[(r["work_date"], r["col_index"])] = r
 
-    sql = _upsert_sql()
     writes = []                  # flushed in one transaction, see db.execute_many
     changed_count, notified = 0, []
     overwritten = existing_nonempty = 0
@@ -94,5 +84,5 @@ def apply_week(week_dates, rows, columns, now_iso, today_iso, dry_run=False):
             if not dry_run:
                 writes.append((d, pos, text, color, now_iso if changed else keep))
     if writes:
-        db.execute_many(sql, writes)
+        db.execute_many(UPSERT_SQL, writes)
     return changed_count, notified, overwritten, existing_nonempty

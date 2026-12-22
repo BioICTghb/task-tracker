@@ -1,12 +1,12 @@
+# /etc/systemd/system/tasktracker.service
 [Unit]
 Description=Task Tracker (Flask/gunicorn)
 After=network.target
 
 [Service]
-User=tasktracker
-Group=tasktracker
-WorkingDirectory=/opt/task-tracker
-ExecStart=/opt/task-tracker/.venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
+User=sebastien
+WorkingDirectory=/home/sebastien/task-tracker/task-tracker
+ExecStart=/home/sebastien/task-tracker/task-tracker/.venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
 Restart=always
 RestartSec=3
 

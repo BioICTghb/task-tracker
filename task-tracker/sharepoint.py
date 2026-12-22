@@ -102,9 +102,9 @@ class Client:
             raise SharePointError(
                 "Could not sign in to SharePoint (%s). The client secret has most "
                 "likely expired - create a new one in Entra and update "
-                "~/.sharepoint.env. Details: %s" % (e.code, body))
+                "~/.sharepoint.env. Details: %s" % (e.code, body)) from e
         except Exception as e:
-            raise SharePointError("Could not reach Microsoft to sign in: %s" % e)
+            raise SharePointError("Could not reach Microsoft to sign in: %s" % e) from e
         self._token = data["access_token"]
         self._token_until = time.time() + float(data.get("expires_in", 3600))
         return self._token
@@ -129,19 +129,14 @@ class Client:
             except Exception:
                 msg = body[:300]
             raise SharePointError("SharePoint refused the request (%s): %s"
-                                  % (e.code, msg))
+                                  % (e.code, msg)) from e
         except Exception as e:
-            raise SharePointError("SharePoint could not be reached: %s" % e)
+            raise SharePointError("SharePoint could not be reached: %s" % e) from e
 
     def _root(self):
         return "%s/sites/%s/drive" % (GRAPH, self.cfg["SP_SITE_ID"])
 
     # ---------------------------------------------------------------- folders
-    def list_root(self):
-        """Top-level folder names in the library. Used by the config check."""
-        _, data = self._call("GET", self._root() + "/root/children")
-        return [c["name"] for c in data.get("value", []) if "folder" in c]
-
     def ensure_folder(self, parent, name):
         """Return the folder `parent/name`, creating it when it isn't there.
 

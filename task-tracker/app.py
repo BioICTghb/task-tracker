@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import (
     Flask, render_template, request, jsonify, send_from_directory, send_file, abort,
-    session, redirect, url_for, g,
+    session, redirect, url_for,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -25,6 +25,7 @@ from config import Config
 import db
 import sharepoint
 import truck_notify
+from schedule_io import HEX_RE
 
 # Pillow is used server-side as a safety net: normalise uploads that aren't already
 # JPEG (notably iPhone HEIC saved with a .jpg name) into browser-displayable JPEG.
@@ -40,7 +41,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.11.1"
+APP_VERSION = "1.11.2"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -52,9 +53,6 @@ RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
 TRUCK_SUPPLIERS = [s.strip() for s in os.environ.get(
     "TRUCK_SUPPLIERS", "Bradford incoming,Penrith incoming,"
     "Poland incoming,Germany incoming").split(",") if s.strip()]
-# How many photos the form accepts per slot: (minimum, maximum).
-TRUCK_PAPERS_RANGE = (1, 3)
-TRUCK_PHOTOS_RANGE = (1, 10)
 
 # Roles with manager-level access (publish, report, edit, admin). 'developer' is
 # a manager with a different label.
@@ -560,14 +558,6 @@ def create_app():
         except Exception:
             app.logger.warning("Could not normalise upload to JPEG: %s", path)
 
-    # ------------------------------------------------------------------- pages
-    def is_mobile():
-        """Rough phone/tablet detection from the User-Agent."""
-        ua = request.user_agent.string.lower()
-        return any(k in ua for k in (
-            "android", "iphone", "ipad", "ipod", "mobile", "windows phone",
-        ))
-
     # -------------------------------------------------------------- auth routes
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -635,7 +625,7 @@ def create_app():
                         "AND DATE(completed_at)=%s", (today,), one=True)["n"]
         open_n = db.query("SELECT COUNT(*) AS n FROM tasks WHERE is_daily=0 "
                           "AND status='open' AND on_hold=0", one=True)["n"]
-        started = fetch_started(today, today)
+        started = fetch_started()
         stale = [j for j in started if (j.get("days_open") or 0) >= 7]
 
         shifts = shift_rows(today, today)
@@ -819,8 +809,7 @@ def create_app():
         )
         grid = {}
         for r in rows:
-            wd = r["work_date"] if isinstance(r["work_date"], str) else r["work_date"].isoformat()
-            grid[(wd, r["col_index"])] = {"text": r["shift"], "color": r["color"] or ""}
+            grid[(r["work_date"], r["col_index"])] = {"text": r["shift"], "color": r["color"] or ""}
         empty = {"text": "", "color": ""}
 
         cols = column_rows()
@@ -869,7 +858,7 @@ def create_app():
         changes with the spreadsheet, so it must not need a deploy."""
         hexv = (request.form.get("hex") or "").strip().lower()
         label = (request.form.get("label") or "").strip()[:32]
-        if not _HEX_COLOR_RE.match(hexv) or not label:
+        if not HEX_RE.match(hexv) or not label:
             return redirect(url_for("schedule", msg="A colour needs a #rrggbb value and a name."))
         row = db.query("SELECT id FROM shift_colors WHERE hex=%s", (hexv,), one=True)
         if row:
@@ -883,7 +872,7 @@ def create_app():
     def schedule_update_color(cid):
         hexv = (request.form.get("hex") or "").strip().lower()
         label = (request.form.get("label") or "").strip()[:32]
-        if not _HEX_COLOR_RE.match(hexv) or not label:
+        if not HEX_RE.match(hexv) or not label:
             return redirect(url_for("schedule", msg="A colour needs a #rrggbb value and a name."))
         clash = db.query("SELECT id FROM shift_colors WHERE hex=%s AND id<>%s", (hexv, cid), one=True)
         if clash:
@@ -1038,11 +1027,10 @@ def create_app():
         return db.query("SELECT ran_at, ok, summary, warnings FROM import_runs "
                         "ORDER BY id DESC", one=True)
 
-
     @app.route("/api/my-schedule")
     def api_my_schedule():
-        """One week's shifts for the logged-in operator (matched by display name
-        against the Schedule roster). ?offset=N picks a week N weeks from the
+        """One week's shifts for the logged-in operator, from the schedule column
+        linked to their account. ?offset=N picks a week N weeks from the
         current one (0 = this week, -1 = last week, 1 = next week, ...). Used by
         the technician's task list to show a small 'my schedule' widget with a
         prev/today/next week scroller."""
@@ -1064,10 +1052,7 @@ def create_app():
             f"WHERE col_index=%s AND work_date IN ({placeholders})",
             (col, *iso_days),
         )
-        by_date = {}
-        for r in rows:
-            wd = r["work_date"] if isinstance(r["work_date"], str) else r["work_date"].isoformat()
-            by_date[wd] = r
+        by_date = {r["work_date"]: r for r in rows}
         out = []
         for d in days:
             iso = d.isoformat()
@@ -1081,8 +1066,6 @@ def create_app():
             "days": out, "on_roster": True, "offset": offset,
             "week_label": f"{days[0].strftime('%d %b')} – {days[-1].strftime('%d %b')}",
         })
-
-    _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
     # The grid is read-only: the master Excel on the share is the single source of
     # truth and the nightly import writes it (roster_import.py). There is
@@ -1131,7 +1114,7 @@ def create_app():
         )
         changes = []
         for r in rows:
-            wd = r["work_date"] if isinstance(r["work_date"], str) else r["work_date"].isoformat()
+            wd = r["work_date"]
             label = datetime.strptime(wd, "%Y-%m-%d").date().strftime("%a %d %b")
             shift = (r["shift"] or "").strip()
             changes.append({"date": wd, "label": label, "shift": shift or "— (no longer on shift)"})
@@ -1142,9 +1125,7 @@ def create_app():
         return dt.strftime("%Y-%m-%d %H:%M:%S")
 
     def _as_dt(v):
-        """A stored timestamp (str on sqlite, datetime on mysql) -> aware datetime."""
-        if hasattr(v, "strftime"):
-            return v if v.tzinfo else v.replace(tzinfo=BRUSSELS)
+        """A stored timestamp -> aware datetime."""
         try:
             return datetime.strptime(str(v)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRUSSELS)
         except ValueError:
@@ -1186,32 +1167,6 @@ def create_app():
             end = started + shift_allowance(s["user_id"], started)
             db.execute("UPDATE shifts SET ended_at=%s, auto_closed=1 WHERE id=%s",
                        (_fmt(end), s["id"]))
-
-    def reopen_shifts_closed_early():
-        """Repair shifts the old rule closed at the rostered length while the
-        operator was still working. Only shifts still inside their 12 h window, with
-        no later shift for that person, are reopened; the corrected sweep closes
-        them properly if they are then forgotten. Nothing the current rule closes
-        can match - it only closes once the 12 h window has passed - so this is
-        safe on every start and does nothing once old records age out."""
-        now = now_local()
-        window = timedelta(hours=SHIFT_CLOCKOUT_WINDOW_HOURS)
-        with app.app_context():
-            for s in db.query(
-                "SELECT id, user_id, started_at FROM shifts "
-                "WHERE auto_closed=1 AND ended_at IS NOT NULL AND started_at >= %s",
-                (_fmt(now - window),),
-            ):
-                started = _as_dt(s["started_at"])
-                if not started or now >= started + window:
-                    continue
-                if db.query("SELECT 1 FROM shifts WHERE user_id=%s AND id>%s",
-                            (s["user_id"], s["id"]), one=True):
-                    continue            # they already clocked in again - leave it
-                db.execute("UPDATE shifts SET ended_at=NULL, auto_closed=0 WHERE id=%s",
-                           (s["id"],))
-
-    reopen_shifts_closed_early()
 
     def current_shift(uid):
         return db.query(
@@ -1279,7 +1234,7 @@ def create_app():
             if not target:
                 # The sweep may already have closed this shift with a guessed end -
                 # a forgotten clock-out, or a clock-out queued offline that synced
-                # late. A real clock-out inside that shift's 12 h window is better
+                # late. A real clock-out inside that shift's window is better
                 # information than the guess, so it corrects the record.
                 last = db.query(
                     "SELECT id, started_at FROM shifts WHERE user_id=%s AND auto_closed=1 "
@@ -1420,9 +1375,7 @@ def create_app():
         # Format timestamps for <input type=datetime-local> (YYYY-MM-DDThh:mm:ss)
         for r in rows:
             for k in ("started_at", "completed_at"):
-                v = r[k]
-                r[k + "_local"] = (v.strftime("%Y-%m-%dT%H:%M:%S") if hasattr(v, "strftime")
-                                   else str(v)[:19].replace(" ", "T")) if v else ""
+                r[k + "_local"] = (r[k] or "")[:19].replace(" ", "T")
         return render_template("edit_tasks.html", tasks=rows,
                                saved=request.args.get("saved"), flt=flt, q=q)
 
@@ -1476,7 +1429,7 @@ def create_app():
             add = 0
             hs = t["hold_started_at"]
             if hs:
-                started = hs if isinstance(hs, datetime) else datetime.fromisoformat(str(hs))
+                started = datetime.fromisoformat(hs)
                 # Count the parked interval on the SAME basis as duration (shift hours
                 # only) so a hold spanning nights can't exceed the worked time.
                 add = worked_seconds(started, now_local().replace(tzinfo=None))
@@ -1595,15 +1548,10 @@ def create_app():
         for r in rows:
             r["duration_s"] = None
             r["progress"] = []
-            ca = r["created_at"]
-            r["created_date"] = ca.strftime("%Y-%m-%d") if hasattr(ca, "strftime") else str(ca)[:10]
-            fa = r["completed_at"]
-            r["finished_date"] = fa.strftime("%Y-%m-%d") if hasattr(fa, "strftime") else (str(fa)[:10] if fa else "")
+            r["finished_date"] = (r["completed_at"] or "")[:10]
             if r["started_at"] and r["completed_at"]:
-                start = r["started_at"] if isinstance(r["started_at"], datetime) else \
-                    datetime.fromisoformat(str(r["started_at"]))
-                end = r["completed_at"] if isinstance(r["completed_at"], datetime) else \
-                    datetime.fromisoformat(str(r["completed_at"]))
+                start = datetime.fromisoformat(r["started_at"])
+                end = datetime.fromisoformat(r["completed_at"])
                 # Count only shift hours (max 8 h/day) so multi-day jobs aren't
                 # inflated by nights, then exclude any time parked on hold.
                 dur = worked_seconds(start, end) - int(r["held_seconds"] or 0)
@@ -1644,21 +1592,20 @@ def create_app():
 
     def _days_since(v):
         """Whole days between a stored timestamp and today, or None if unparseable."""
-        s = v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v or "")[:10]
         try:
-            d = datetime.strptime(s, "%Y-%m-%d").date()
+            d = datetime.strptime((v or "")[:10], "%Y-%m-%d").date()
         except ValueError:
             return None
         return (now_local().date() - d).days
 
-    def fetch_started(d_from, d_to):
+    def fetch_started():
         """Every job still in progress, not just those started inside the report's
         dates: 'started' is the job's current state, so a job opened last week and
         still unfinished belongs in this list — that is the point of it. Oldest
         first, so jobs that have been hanging around surface at the top.
 
         Same rich photo data as completed jobs, so they render as photo cards on
-        their own report page. The date range is deliberately unused."""
+        their own report page."""
         rows = db.query(
             _JOB_SELECT + " WHERE t.status='started' AND t.is_daily=0"
             " ORDER BY t.started_at, t.id"
@@ -1747,7 +1694,7 @@ def create_app():
     def report():
         d_from, d_to = parse_range()
         return render_template("report.html", tasks=fetch_range(d_from, d_to),
-                               started=fetch_started(d_from, d_to),
+                               started=fetch_started(),
                                summary=report_summary(d_from, d_to),
                                shift_summary=todays_shift_summary(),
                                shift_data=shift_rows(d_from, d_to),
@@ -1860,8 +1807,8 @@ def create_app():
 
         task_id = request.args.get("task")
         if task_id and task_id.isdigit():
-            rows = [r for r in fetch_range("1970-01-01", "2999-12-31")
-                    if r["id"] == int(task_id)]
+            # By id, not by completion date: an unfinished job has photos too.
+            rows = _enrich_jobs(db.query(_JOB_SELECT + " WHERE t.id=%s", (int(task_id),)))
             label = "job%s" % task_id
         else:
             d_from, d_to = parse_range()
@@ -1917,11 +1864,8 @@ def create_app():
             "WHERE daily_of IS NOT NULL AND status='started' AND on_hold=0 "
             "AND DATE(created_at) < %s", (grace,)
         ):
-            day = str(r["created_at"])[:10] if not hasattr(r["created_at"], "strftime") \
-                else r["created_at"].strftime("%Y-%m-%d")
-            end = "%s 23:59:59" % day
-            started = str(r["started_at"] or "")[:19] if not hasattr(r["started_at"], "strftime") \
-                else r["started_at"].strftime("%Y-%m-%d %H:%M:%S")
+            end = "%s 23:59:59" % r["created_at"][:10]
+            started = (r["started_at"] or "")[:19]
             if started and started > end:      # started late in the evening
                 end = started
             db.execute(
@@ -1965,7 +1909,7 @@ def create_app():
         ensure_todays_dailies()
         today = today_local()
         # Order: on-hold always at the very bottom; then today's (unfinished)
-        # dailies, started, open, completed. Works on sqlite and mysql.
+        # dailies, started, open, completed.
         hold_sql = "CASE WHEN on_hold=1 THEN 1 ELSE 0 END"
         status_sql = ("CASE WHEN daily_of IS NOT NULL AND status <> 'completed' THEN 0 "
                       "WHEN status='started' THEN 1 "
@@ -1990,10 +1934,6 @@ def create_app():
         me = (current_user() or {}).get("name") or ""
         rows.sort(key=lambda r: (1 if r["on_hold"] else 0,
                                  0 if me and me in assignees_of(r["assigned_to"]) else 1))
-        for r in rows:
-            for k in ("created_at", "started_at", "completed_at"):
-                if isinstance(r[k], datetime):
-                    r[k] = r[k].isoformat()
         return jsonify(rows)
 
     @app.route("/api/tasks/<int:task_id>", methods=["GET"])
@@ -2306,17 +2246,12 @@ def create_app():
                 except Exception:
                     if attempt == 9:
                         raise
-        elif db.IS_SQLITE:
-            sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
-                   "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(delivery_id, slot, idx) "
-                   "DO UPDATE SET file_path=excluded.file_path, taken_at=excluded.taken_at, "
-                   "pushed=0")
         else:
-            sql = ("INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
-                   "VALUES (%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
-                   "file_path=VALUES(file_path), taken_at=VALUES(taken_at), pushed=0")
-        if not photo_key:
-            db.execute(sql, (delivery_id, slot, idx, rel_path, taken))
+            db.execute(
+                "INSERT INTO truck_photos (delivery_id, slot, idx, file_path, taken_at) "
+                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(delivery_id, slot, idx) "
+                "DO UPDATE SET file_path=excluded.file_path, taken_at=excluded.taken_at, "
+                "pushed=0", (delivery_id, slot, idx, rel_path, taken))
         # A re-uploaded photo has to go up again, so a delivery already marked
         # done drops back to pending rather than leaving SharePoint stale.
         db.execute("UPDATE truck_deliveries SET upload_state='pending' "
@@ -2360,21 +2295,10 @@ def create_app():
         normalize_to_jpeg(abs_path)   # HEIC/other -> JPEG so it always displays
 
         # Upsert photo row (re-upload of same task+type overwrites)
-        if db.IS_SQLITE:
-            upsert_sql = """
-                INSERT INTO task_photos (task_id, photo_type, file_path, timestamp)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT(task_id, photo_type)
-                DO UPDATE SET file_path=excluded.file_path, timestamp=excluded.timestamp
-            """
-        else:
-            upsert_sql = """
-                INSERT INTO task_photos (task_id, photo_type, file_path, timestamp)
-                VALUES (%s, %s, %s, %s)
-                ON DUPLICATE KEY UPDATE file_path=VALUES(file_path), timestamp=VALUES(timestamp)
-            """
         db.execute(
-            upsert_sql,
+            "INSERT INTO task_photos (task_id, photo_type, file_path, timestamp) "
+            "VALUES (%s, %s, %s, %s) ON CONFLICT(task_id, photo_type) "
+            "DO UPDATE SET file_path=excluded.file_path, timestamp=excluded.timestamp",
             (task_id, photo_type, rel_path, ts.strftime("%Y-%m-%d %H:%M:%S")),
         )
 

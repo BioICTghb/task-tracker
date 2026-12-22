@@ -127,7 +127,7 @@
           {% if d.photos %}
           <div class="truck-thumbs">
             {% for p in d.photos[:3] %}
-            <img src="/uploads/{{ p.file_path }}" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
+            <img src="/uploads/{{ p.file_path }}?w=300" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
             {% endfor %}
           </div>
           {% if d.photos|length > 3 %}

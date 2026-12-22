@@ -1,17 +1,18 @@
 /*
- * Service worker — app-shell caching + Background Sync.
+ * Service worker — app-shell caching, notifications and Background Sync.
  *
  * Caching strategy:
- *   - App shell (HTML pages, CSS, JS, manifest, icons): cache-first, so the
- *     UI opens instantly and works fully offline.
+ *   - CSS, JS, manifest, icons: cache-first.
+ *   - HTML pages: network-first with cache fallback, so they work offline.
  *   - GET /api/tasks: network-first with cache fallback (fresh when online,
  *     last-known list when offline). The page also keeps its own IndexedDB copy.
- *   - Everything else: network, falling back to cache.
  *
- * Background Sync ('sync-photos'): drains the IndexedDB outbox even if the
- * page has been closed, so queued photos upload as soon as the OS grants
- * connectivity.
+ * Background Sync ('sync-photos'): sends the outbox even if the page has been
+ * closed, with the same code the pages use. Android/Chrome only; an iPhone sends
+ * when the app is next opened.
  */
+importScripts("/static/js/db.js?v=__ASSET_VERSION__", "/static/js/sync.js?v=__ASSET_VERSION__");
+
 // Cache name is stamped by the server from a hash of the static files (see
 // asset_version() in app.py), so editing any css/js automatically retires the
 // old cache — no manual version bump to forget.
@@ -131,88 +132,18 @@ self.addEventListener("notificationclick", (event) => {
   })());
 });
 
-/* ---------------- Background Sync: drain the outbox from the SW ------------- */
+/* ---------------- Background Sync: send the outbox with no page open --------- */
 self.addEventListener("sync", (event) => {
-  if (event.tag === "sync-photos") {
-    event.waitUntil(drainOutbox());
-  }
+  if (event.tag === "sync-photos") event.waitUntil(syncInBackground());
 });
 
-function idbOpen() {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open("task-tracker", 1);
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
-}
-
-function idbGetAll(db, store) {
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, "readonly").objectStore(store).getAll();
-    t.onsuccess = () => resolve(t.result);
-    t.onerror = () => reject(t.error);
-  });
-}
-
-function idbDelete(db, store, key) {
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, "readwrite");
-    t.objectStore(store).delete(key);
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-  });
-}
-
-function idbPut(db, store, value) {
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(store, "readwrite");
-    t.objectStore(store).put(value);
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-  });
-}
-
-// Create offline 'extra' jobs and re-point their queued photos to the new id.
-async function createLocalJobs(db) {
-  const jobs = (await idbGetAll(db, "localjobs")).filter((j) => !j.synced);
-  for (const j of jobs) {
-    const res = await fetch("/api/tasks/extra", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: j.title, timestamp: j.created_at, client_key: j.localId, kind: j.kind }),
-    });
-    if (!res.ok) continue;
-    const data = await res.json();
-    const items = await idbGetAll(db, "outbox");
-    for (const item of items) {
-      if (item.task_id === j.localId) { item.task_id = data.id; await idbPut(db, "outbox", item); }
-    }
-    j.synced = true;
-    j.serverId = data.id;
-    await idbPut(db, "localjobs", j);
-  }
-}
-
-async function drainOutbox() {
-  const db = await idbOpen();
-  await createLocalJobs(db);
-  const items = await idbGetAll(db, "outbox");
-  for (const item of items) {
-    if (typeof item.task_id !== "number") continue; // job not created yet
-    try {
-      const photo = item.buffer
-        ? new Blob([item.buffer], { type: "image/jpeg" })
-        : item.blob;
-
-      const fd = new FormData();
-      fd.append("photo_type", item.photo_type);
-      fd.append("timestamp", item.timestamp);
-      fd.append("photo", photo, `${item.task_id}_${item.photo_type}.jpg`);
-      const res = await fetch(`/api/tasks/${item.task_id}/photo`, { method: "POST", body: fd });
-      if (res.ok) await idbDelete(db, "outbox", item.key);
-    } catch (e) {
-      // Still offline — throw so the platform retries the sync later.
-      throw e;
-    }
-  }
+function syncInBackground() {
+  const send = async () => {
+    // Throwing is how the browser learns it has to try again later.
+    if (!(await TT.sync.run())) throw new Error("some items are still waiting");
+  };
+  // No lock = an open page is sending right now; leave it to that page.
+  return navigator.locks
+    ? navigator.locks.request("tt-sync", { ifAvailable: true }, (lock) => (lock ? send() : null))
+    : send();
 }

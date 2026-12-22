@@ -105,10 +105,6 @@ def load_env_file(path):
     return cfg
 
 
-def load_mail_config(path=MAIL_CONFIG):
-    return load_env_file(path)
-
-
 def publish_to_share(path, cfg=None):
     """Copy the finished workbook into HR's folder on the share.
 
@@ -187,8 +183,7 @@ def build_rows(monday):
             "SELECT work_date, col_index, shift, color FROM schedule_cells "
             "WHERE work_date IN (%s)" % marks, tuple(iso)
         ):
-            wd = r["work_date"] if isinstance(r["work_date"], str) else r["work_date"].isoformat()
-            cells[(wd, r["col_index"])] = r
+            cells[(r["work_date"], r["col_index"])] = r
 
         rows = []
         for c in cols:
@@ -424,7 +419,7 @@ def run_export(monday=None, mail=False, out_dir=OUT_DIR, to=None, publish=True):
 
     note = "not mailed"
     if mail:
-        cfg = load_mail_config()
+        cfg = load_env_file(MAIL_CONFIG)
         if to:
             cfg["HR_MAIL_TO"] = to
             cfg["HR_MAIL_ENABLED"] = "yes"

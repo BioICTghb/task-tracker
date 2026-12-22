@@ -1,32 +1,27 @@
 """
-Database helper. Two backends:
-  - mysql  (production, default) via PyMySQL
-  - sqlite (zero-setup local dev/testing) via stdlib sqlite3
+Database helper: SQLite, one connection per request.
 
-Backend is chosen by Config.DB_BACKEND. The app uses %s placeholders and dict
-rows for both; for sqlite we translate placeholders and use a Row factory.
+Statements are written with %s placeholders and rows come back as dicts. The schema
+and its migrations live in _init_schema(), which runs on every start.
 """
+import sqlite3
+
 from flask import g
 from config import Config
 
-IS_SQLITE = Config.DB_BACKEND == "sqlite"
 
-
-# --------------------------------------------------------------------- sqlite
-def _sqlite_connect():
-    import sqlite3
-
+def _connect():
     conn = sqlite3.connect(Config.SQLITE_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    # busy_timeout waits briefly instead of erroring if another connection is writing.
-    # (WAL is intentionally NOT enabled here: it misbehaves on OneDrive-synced folders.
-    #  On a dedicated Linux server you can re-enable it — see deploy notes.)
+    # Wait briefly instead of erroring while another connection is writing. The live
+    # database is in WAL mode, which is stored in the file itself; it isn't switched on
+    # here because WAL misbehaves in OneDrive-synced folders, where this is developed.
     conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
-def _sqlite_init_schema(conn):
+def _init_schema(conn):
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS tasks (
@@ -277,54 +272,35 @@ def _sqlite_init_schema(conn):
     ):
         try:
             conn.execute(ddl)
-        except Exception:
-            pass  # column already present
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_client_key ON tasks(client_key)")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_truck_photo_key ON truck_photos(photo_key)")
     conn.commit()
 
 
-# ---------------------------------------------------------------------- mysql
-def _mysql_connect():
-    import pymysql
-
-    return pymysql.connect(
-        host=Config.DB_HOST,
-        port=Config.DB_PORT,
-        user=Config.DB_USER,
-        password=Config.DB_PASSWORD,
-        database=Config.DB_NAME,
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor,
-        autocommit=False,
-    )
-
-
-# --------------------------------------------------------------------- shared
 def get_db():
     if "db" not in g:
-        g.db = _sqlite_connect() if IS_SQLITE else _mysql_connect()
+        g.db = _connect()
     return g.db
 
 
-def close_db(exc=None):
+def close_db(_exc=None):
     db = g.pop("db", None)
     if db is not None:
         db.close()
 
 
 def _prep(sql):
-    # sqlite uses ? placeholders; the app writes %s everywhere
-    return sql.replace("%s", "?") if IS_SQLITE else sql
+    return sql.replace("%s", "?")
 
 
 def query(sql, args=None, one=False):
     db = get_db()
     cur = db.cursor()
     cur.execute(_prep(sql), args or ())
-    rows = cur.fetchall()
-    if IS_SQLITE:
-        rows = [dict(r) for r in rows]
+    rows = [dict(r) for r in cur.fetchall()]
     cur.close()
     return (rows[0] if rows else None) if one else rows
 
@@ -362,7 +338,6 @@ def execute_many(sql, rows):
 
 def init_app(app):
     app.teardown_appcontext(close_db)
-    if IS_SQLITE:
-        conn = _sqlite_connect()
-        _sqlite_init_schema(conn)
-        conn.close()
+    conn = _connect()
+    _init_schema(conn)
+    conn.close()

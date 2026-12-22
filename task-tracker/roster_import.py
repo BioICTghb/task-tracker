@@ -127,7 +127,7 @@ def cell_color(cell):
 def find_layout(ws, labels):
     """Locate the header row and the date column instead of hard-coding them, so a
     reshuffled template still imports. Returns (header_row, date_col, {col: label})."""
-    wanted = {norm(l) for l in labels}
+    wanted = {norm(label) for label in labels}
     best = (0, None, {})
     for r in range(1, min(ws.max_row, 40) + 1):
         found = {}

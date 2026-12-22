@@ -1,7 +1,6 @@
 # /etc/cloudflared/config.yml
-# Replace <TUNNEL_ID> with the id printed by `cloudflared tunnel create` (DEPLOY.md step 5).
-tunnel: tasktracker
-credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+tunnel: 59f22012-df09-427d-9598-10c75ac735e5
+credentials-file: /etc/cloudflared/59f22012-df09-427d-9598-10c75ac735e5.json
 
 ingress:
   - hostname: biopower-tasks.org

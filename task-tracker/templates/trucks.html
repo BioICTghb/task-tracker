@@ -55,7 +55,7 @@
     <div class="truck-thumbs">
       {% for p in d.photos %}
       <a href="/uploads/{{ p.file_path }}" target="_blank" rel="noopener">
-        <img src="/uploads/{{ p.file_path }}" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
+        <img src="/uploads/{{ p.file_path }}?w=300" alt="{{ p.slot }} {{ p.idx }}" loading="lazy">
       </a>
       {% endfor %}
     </div>

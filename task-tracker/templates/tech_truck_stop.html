@@ -95,7 +95,7 @@ function render() {
 
 function renderStrip() {
   $("truck-strip").innerHTML = shots.map((s, i) =>
-    `<div class="photo-thumb"><img src="${s.url}" alt="">` +
+    `<div class="photo-shot"><img src="${s.url}" alt="">` +
     `<button type="button" class="photo-del" data-i="${i}"` +
     ` aria-label="Remove photo ${i + 1}">&times;</button></div>`).join("");
   render();

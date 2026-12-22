@@ -1,0 +1,6 @@
+# Crontab of user sebastien on the server (times are UTC). SERVER.md explains each job.
+20 * * * * cd /home/sebastien/task-tracker/task-tracker && .venv/bin/python roster_import.py >> /home/sebastien/roster_import.log 2>&1
+40 6 * * 2 cd /home/sebastien/task-tracker/task-tracker && .venv/bin/python hr_export.py >> /home/sebastien/hr_export.log 2>&1
+* * * * * cd /home/sebastien/task-tracker/task-tracker && .venv/bin/python truck_push.py >> /home/sebastien/truck_push.log 2>&1
+* * * * * cd /home/sebastien/task-tracker/task-tracker && .venv/bin/python truck_notify.py >> /home/sebastien/truck_notify.log 2>&1
+30 1 * * * bash /home/sebastien/task-tracker/task-tracker/deploy/backup.sh >> /home/sebastien/backup.log 2>&1

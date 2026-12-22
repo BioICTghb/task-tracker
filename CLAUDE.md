@@ -30,7 +30,7 @@ hosting is retired. Deploy path on the VM: `/home/sebastien/task-tracker/task-tr
    import os, sys, tempfile
    sys.path.insert(0, "<path-to>/task-tracker")
    tmp = tempfile.mkdtemp()
-   os.environ.update({"DB_BACKEND":"sqlite","SQLITE_PATH":os.path.join(tmp,"t.db"),
+   os.environ.update({"SQLITE_PATH":os.path.join(tmp,"t.db"),
      "UPLOAD_ROOT":os.path.join(tmp,"up"),"SECRET_KEY":"t","SESSION_COOKIE_SECURE":"0","FLASK_DEBUG":"0"})
    import app as m; app=m.app; import db as d
    c=app.test_client(); c.post("/login",data={"username":"manager","password":"biopower"},follow_redirects=True)
@@ -38,14 +38,10 @@ hosting is retired. Deploy path on the VM: `/home/sebastien/task-tracker/task-tr
    `node --check` any inline template JS.
 3. Commit to `main` and push.
 4. **Deploy** on the VM: `cd ~/task-tracker && git pull && sudo systemctl restart tasktracker`.
-5. **Never commit**: `.env`, `dev.db`, `uploads/`, `cloudflared.exe`, logs, backups (gitignored).
+5. **Never commit**: `.env`, `dev.db`, `uploads/`, logs, backups (gitignored).
 6. The service-worker cache name is now stamped automatically from a hash of the static
    files (`asset_version()`), so there is no `tt-shell-vN` to bump. Still bump
    `APP_VERSION` in `app.py` on a release.
-
-> Note (primary laptop only): historically this repo lives in a OneDrive "Claude Code"
-> folder with a separate live copy at `C:\Users\sebastien.poncelet\TaskTracker` (a
-> OneDrive-file-locking workaround). On any other PC just edit the clone directly.
 
 ## Live data is on the VM
 The database and photos live on the VM, not in the repo. Data edits (delete/reopen tasks,
@@ -134,10 +130,9 @@ not affect the live site.
   hours and people work past them, so they must never be a cutoff (that closed Tomasz
   at 13:26 while he was still working). When a forgotten shift is closed, its end is
   *guessed* from `roster_hours()` (`7,6` / `11,6` / `DRIVE` = 7.6; anything else = 12 h)
-  and flagged `auto_closed=1`; a real clock-out inside the 12 h window — including one
+  and flagged `auto_closed=1`; a real clock-out inside the 16 h window — including one
   that synced late — overwrites the guess. Real clock-outs are capped at 12 h, not at
-  the roster. `reopen_shifts_closed_early()` repairs old-rule records on startup.
-  Swept lazily from the shift endpoints, no cron.
+  the roster. Swept lazily from the shift endpoints, no cron.
 - **Schedule columns** live in the DB (`schedule_columns`: `position`, `label`, `user_id`,
   `retired`) and are edited by the manager on `/schedule`. `SCHEDULE_OPERATORS` is now only
   the **seed** for the first run — never read it at runtime. A column pushes shifts to the
@@ -173,7 +168,7 @@ not affect the live site.
   `SCHEDULE_TEXT_LABELS` rewrites cell text for display only (`DRIJFVEER` → `pro-rate`).
 - **The roster comes from the master Excel**, which is the single source of truth: the
   `/schedule` grid is **read-only** and there is deliberately no save-the-grid endpoint — a
-  second place to edit is how the two copies drift apart. `roster_import.py` runs nightly
+  second place to edit is how the two copies drift apart. `roster_import.py` runs hourly
   from the operator's crontab (no root: it reads the share over SMB, no mount) and from the
   **Import now** button; `~/.roster.env` (outside the repo, `0600`) holds the share
   credentials and the `{year}` path template, which is resolved per *imported date* so the
@@ -191,10 +186,9 @@ not affect the live site.
   `apply_week()` only notifies from today onward. When a change lands in a week HR has
   already been sent, the run says so and names the week, because the export never
   overwrites a delivered file.
-  A failed read is **retried hourly** by cron with `--only-if-needed`, which exits without
-  touching the share unless the last recorded run was refused or left dates unread
-  (`last_run_incomplete()`, keyed on `INCOMPLETE_MARK` in the warnings) - the master is
-  usually only locked for minutes, so an unconditional hourly run would just be noise.
+  A failed read simply waits for the next hourly run: the master is usually only locked for
+  minutes. (`--only-if-needed` skips the run unless the last one was incomplete; cron
+  doesn't use it.)
   **A day with no readable source is skipped, never written blank.** If a year's workbook
   cannot be read (someone has the master open in Excel - SMB takes a deny-read lock) or a
   date has no row in the sheet, those dates are left untouched and warned about. Treating
@@ -273,11 +267,12 @@ not affect the live site.
   disconnects every phone. iPhones need the app on the home screen: `/install` (public).
 - **Truck workflow** (start → stop, 1.9.0): the Truck tile swaps `/tech` to `#trucks`, a
   view of the same page where Extra job becomes **Truck arrived** and Truck becomes **Job
-  list** (shift and Rent are hidden there). Arrival (`/tech/truck`) takes number, supplier and 1–3 papers;
-  Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–20
+  list** (shift and Rent are hidden there). Arrival (`/tech/truck`) takes number, supplier
+  and 1–3 papers; Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–20
   optional photos, so forgetting the photos never leaves a truck running. Any operator can
-  stop any truck; the earliest tap wins. `finished_at` is the stop; `status` defaults to completed (because older rows and pre-1.9 submissions still
-  queued on a phone were one-step). Duration is **real elapsed time**, not cut to the
+  stop any truck; the earliest tap wins. `finished_at` is the stop. `status` defaults to
+  completed, because older rows and pre-1.9 submissions still queued on a phone were
+  one-step. Duration is **real elapsed time**, not cut to the
   08:00–16:00 shift. `static/js/trucks.js` merges the cached list with the outbox so it
   works offline. Truck photos carry a `photo_key` and the *server* numbers them, so two
   phones can't overwrite each other. In-progress trucks are never date-filtered;
@@ -311,6 +306,12 @@ not affect the live site.
   Trucks page rather than as a bare 401. The **report** gets a short "Trucks unloaded"
   table keyed on the same date range, capped at **3 thumbnails** per truck — the full set
   is on `/trucks` and in SharePoint.
+- **Phone sync**: everything a phone sends waits in one IndexedDB outbox, and `sync.js` is
+  the only code that sends it: `KINDS` says how per kind, and which refusals are final. The
+  service worker loads that same file for Background Sync. It used to carry its own copy,
+  which opened an old database version and so never sent anything. Don't fork it again.
+- **SQLite only.** A MySQL backend existed until 1.11.2, but its schema had stopped matching
+  the app long before.
 - **Asset version**: `asset_version()` hashes static css/js; it stamps the SW cache name
   (`tt-shell-<hash>`, no manual `vN` bump) and `?v=` on the css/js links. The SW `SHELL`
   entries carry the same `?v=` so precached URLs match what pages request.
@@ -318,4 +319,6 @@ not affect the live site.
 ## Hosting / tunnel
 Tunnel `tasktracker` (id `59f22012-df09-427d-9598-10c75ac735e5`) → `127.0.0.1:5000`.
 `1033`/`530` = tunnel down; `502` = app down. Health: `/healthz` → `{"ok":true}`.
-Deploy/migration runbook: `task-tracker/deploy/MIGRATION.md`.
+Server runbook (deploy, cron, troubleshooting, restore, rebuild): `task-tracker/deploy/SERVER.md`.
+**Backup**: `deploy/backup.sh` nightly to `~/backups` on the VM: a checked database copy per
+day (30 days) and all photos, never deleting any. Same disk, so not a copy for a lost VM.

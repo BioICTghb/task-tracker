@@ -1,11 +1,13 @@
 /*
  * IndexedDB wrapper. Stores:
  *   tasks     — cached task list (keyPath: id)
- *   outbox    — photos waiting to upload (auto key) {task_id, photo_type, timestamp, buffer}
+ *   outbox    — everything waiting to be sent, in order (auto key). Job photos are
+ *               {task_id, photo_type, timestamp, buffer}; the rest carry a `kind`
+ *               (shift, truck, truckstart, truckstop, truckphoto), see sync.js
  *   localjobs — extra jobs created offline before they have a server id
  *               (keyPath: localId) {localId, title, status, created_at, synced}
  *
- * Exposed as window.TT.db
+ * Exposed as TT.db. Also loaded by the service worker, hence `self`, not `window`.
  */
 (function () {
   const DB_NAME = "task-tracker";
@@ -184,6 +186,6 @@
   // True once the phone's offline store has failed; pages warn and carry on online.
   api.storageBroken = () => broken;
 
-  window.TT = window.TT || {};
-  window.TT.db = api;
+  self.TT = self.TT || {};
+  self.TT.db = api;
 })();

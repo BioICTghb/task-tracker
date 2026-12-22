@@ -58,7 +58,7 @@ function esc(s) {
 function renderStrip(slot) {
   const strip = document.getElementById(slot + "-strip");
   strip.innerHTML = shots[slot].map((s, i) =>
-    `<div class="photo-thumb"><img src="${s.url}" alt="">` +
+    `<div class="photo-shot"><img src="${s.url}" alt="">` +
     `<button type="button" class="photo-del" data-slot="${slot}" data-i="${i}"` +
     ` aria-label="Remove photo ${i + 1}">&times;</button></div>`).join("");
   document.getElementById(slot + "-count").textContent = shots[slot].length;

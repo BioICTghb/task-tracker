@@ -1,7 +1,10 @@
 /*
  * Sync engine — drains the IndexedDB outbox to the server.
- * Exposed as window.TT.sync. Idempotent: each item is removed only after a 2xx.
- * window.TT.sync.run() returns true if the outbox is empty afterwards.
+ * Exposed as TT.sync. Idempotent: each item is removed only after a 2xx.
+ * TT.sync.run() returns true if the outbox is empty afterwards.
+ *
+ * Also loaded by the service worker (Background Sync), so nothing here may assume
+ * there is a page: `self`, not `window`, and no document without checking.
  */
 (function () {
   // The sync in flight, if any. A second caller joins it instead of being told
@@ -9,12 +12,14 @@
   // running used to report "Saved offline" on a perfectly good connection.
   let inflight = null;
 
+  const LOCK = "tt-sync";
+
   // Why the server refused a queued item, keyed by outbox key, so the page can
   // explain itself instead of blaming the network.
   const lastErrors = new Map();
 
   function setStatus(state) {
-    const el = document.getElementById("net-status");
+    const el = self.document && document.getElementById("net-status");
     if (!el) return;
     el.classList.remove("net-online", "net-offline", "net-syncing");
     if (state === "syncing") { el.classList.add("net-syncing"); el.textContent = "SYNCING"; }
@@ -48,6 +53,50 @@
     return ok;
   }
 
+  function postJson(url, item, fields) {
+    const body = {};
+    for (const f of fields) body[f] = item[f];
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function postPhoto(url, fields, photo, name) {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    fd.append("photo", photo, name);
+    return fetch(url, { method: "POST", body: fd });
+  }
+
+  const jpeg = (buffer) => new Blob([buffer], { type: "image/jpeg" });
+  const TRUCK_STEP = ["client_key", "timestamp"];
+
+  // How each kind of queued item is sent. `never` lists the answers that no retry can
+  // change (job deleted, malformed, too large): those items are dropped, or they would
+  // make every later photo look like a failure. Anything else stays queued - a truck's
+  // 409 means the step before it hasn't landed yet, a job's 409 that it is on hold.
+  const KINDS = {
+    shift: { never: [400, 403],
+      send: (i) => postJson("/api/shift", i, ["action", "timestamp", "client_key"]) },
+    truck: { never: [400, 403],
+      send: (i) => postJson("/api/trucks", i, ["client_key", "truck_number", "supplier",
+        "timestamp", "papers_expected", "photos_expected", "status"]) },
+    truckstart: { never: [400, 403], send: (i) => postJson("/api/trucks/start", i, TRUCK_STEP) },
+    truckstop: { never: [400, 403], send: (i) => postJson("/api/trucks/finish", i, TRUCK_STEP) },
+    truckphoto: { never: [400, 413],
+      send: (i) => postPhoto("/api/trucks/photo", {
+        client_key: i.client_key, slot: i.slot, timestamp: i.timestamp,
+        ...(i.photo_key ? { photo_key: i.photo_key } : { idx: i.idx }),
+      }, jpeg(i.buffer), `${i.client_key}_${i.slot}.jpg`) },
+    photo: { never: [400, 404, 413],
+      send: (i) => postPhoto(`/api/tasks/${i.task_id}/photo`,
+        { photo_type: i.photo_type, timestamp: i.timestamp },
+        i.buffer ? jpeg(i.buffer) : i.blob,        // items queued by old versions hold a blob
+        `${i.task_id}_${i.photo_type}.jpg`) },
+  };
+
   async function drain() {
     setStatus("syncing");
     let allOk = await createLocalJobs();
@@ -59,145 +108,33 @@
       const items = (await TT.db.getOutbox()).filter((i) => !attempted.has(i.key));
       if (!items.length) break;
 
+      // In queue order: a shift's start before its end, a truck before its photos.
       for (const item of items) {
         attempted.add(item.key);
-        // Shift clock-in/out. Sent in queue order so a start always lands before
-        // the end that followed it, and carrying the tap time + client_key so a
-        // replay is a no-op rather than a second shift.
-        if (item.kind === "shift") {
-          try {
-            const res = await fetch("/api/shift", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: item.action,
-                timestamp: item.timestamp,
-                client_key: item.client_key,
-              }),
-            });
-            if (res.ok) {
-              lastErrors.delete(item.key);
-              await TT.db.removeOutbox(item.key);
-            } else if (res.status === 400 || res.status === 403) {
-              lastErrors.set(item.key, { status: res.status, permanent: true });
-              await TT.db.removeOutbox(item.key);
-              allOk = false;
-            } else {
-              lastErrors.set(item.key, { status: res.status, permanent: false });
-              allOk = false;
-            }
-          } catch (e) {
-            lastErrors.set(item.key, { status: 0, permanent: false });
-            allOk = false;
-            return allOk;
-          }
-          continue;
-        }
-        // Incoming truck: its arrival, the start of unloading, and the stop. All
-        // idempotent on client_key. A 409 means the step before it hasn't landed
-        // yet, so it stays queued.
-        const truckUrl = { truck: "/api/trucks", truckstart: "/api/trucks/start",
-                           truckstop: "/api/trucks/finish" }[item.kind];
-        if (truckUrl) {
-          try {
-            const res = await fetch(truckUrl, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                client_key: item.client_key, truck_number: item.truck_number,
-                supplier: item.supplier, timestamp: item.timestamp,
-                papers_expected: item.papers_expected,
-                photos_expected: item.photos_expected,
-                status: item.status,
-              }),
-            });
-            if (res.ok) {
-              lastErrors.delete(item.key);
-              await TT.db.removeOutbox(item.key);
-            } else if (res.status === 400 || res.status === 403) {
-              lastErrors.set(item.key, { status: res.status, permanent: true });
-              await TT.db.removeOutbox(item.key);
-              allOk = false;
-            } else {
-              lastErrors.set(item.key, { status: res.status, permanent: false });
-              allOk = false;
-            }
-          } catch (e) {
-            lastErrors.set(item.key, { status: 0, permanent: false });
-            return false;
-          }
-          continue;
-        }
-        // A truck photo. A 409 means its delivery hasn't landed yet (it is
-        // earlier in the queue, or its attempt failed) — keep the photo and
-        // retry, never drop it.
-        if (item.kind === "truckphoto") {
-          try {
-            const fd = new FormData();
-            fd.append("client_key", item.client_key);
-            fd.append("slot", item.slot);
-            if (item.photo_key) fd.append("photo_key", item.photo_key);
-            else fd.append("idx", item.idx);
-            fd.append("timestamp", item.timestamp);
-            fd.append("photo", new Blob([item.buffer], { type: "image/jpeg" }),
-                      `${item.client_key}_${item.slot}${item.idx}.jpg`);
-            const res = await fetch("/api/trucks/photo", { method: "POST", body: fd });
-            if (res.ok) {
-              lastErrors.delete(item.key);
-              await TT.db.removeOutbox(item.key);
-            } else if (res.status === 400 || res.status === 413) {
-              lastErrors.set(item.key, { status: res.status, permanent: true });
-              await TT.db.removeOutbox(item.key);
-              allOk = false;
-            } else {
-              lastErrors.set(item.key, { status: res.status, permanent: false });
-              allOk = false;
-            }
-          } catch (e) {
-            lastErrors.set(item.key, { status: 0, permanent: false });
-            return false;
-          }
-          continue;
-        }
-        // Skip photos whose job hasn't been created on the server yet (still a
-        // local string id). They upload once their extra job syncs.
-        if (typeof item.task_id !== "number") { allOk = false; continue; }
+        const kind = KINDS[item.kind || "photo"];
+        // A photo of an extra job the server doesn't have yet (still a local string
+        // id) waits until that job syncs.
+        if (!kind || (!item.kind && typeof item.task_id !== "number")) { allOk = false; continue; }
         try {
-          // Rebuild a Blob from the stored ArrayBuffer (new items) or use the
-          // legacy stored blob (older queued items).
-          const photo = item.buffer
-            ? new Blob([item.buffer], { type: "image/jpeg" })
-            : item.blob;
-
-          const fd = new FormData();
-          fd.append("photo_type", item.photo_type);
-          fd.append("timestamp", item.timestamp);
-          fd.append("photo", photo, `${item.task_id}_${item.photo_type}.jpg`);
-
-          const res = await fetch(`/api/tasks/${item.task_id}/photo`, { method: "POST", body: fd });
-          if (res.ok) {
-            lastErrors.delete(item.key);
-            await TT.db.removeOutbox(item.key);
-          } else if (res.status === 404 || res.status === 400 || res.status === 413) {
-            // Permanently un-syncable (task deleted, malformed, too large).
-            // Retrying forever would keep the queue dirty and make every later
-            // photo report a failure it had nothing to do with.
-            lastErrors.set(item.key, { status: res.status, permanent: true });
-            await TT.db.removeOutbox(item.key);
-            allOk = false;
-          } else {
-            // Reachable but refused for now (409 on-hold, 5xx) — keep and retry.
-            lastErrors.set(item.key, { status: res.status, permanent: false });
-            allOk = false;
-          }
+          const res = await kind.send(item);
+          const permanent = kind.never.includes(res.status);
+          if (res.ok) lastErrors.delete(item.key);
+          else { lastErrors.set(item.key, { status: res.status, permanent }); allOk = false; }
+          if (res.ok || permanent) await TT.db.removeOutbox(item.key);
         } catch (e) {
           lastErrors.set(item.key, { status: 0, permanent: false });
-          allOk = false; // network dropped mid-sync
-          return allOk;
+          return false;                              // network dropped mid-sync
         }
       }
     }
     return allOk;
+  }
+
+  // Tells the service worker a page is already sending, so it doesn't send the same
+  // items too. A page never waits for this lock: a frozen tab must not block a sync,
+  // and the server takes a doubled item as one.
+  function marked(fn) {
+    return navigator.locks ? navigator.locks.request(LOCK, { ifAvailable: true }, fn) : fn();
   }
 
   async function run() {
@@ -206,8 +143,7 @@
 
     inflight = (async () => {
       try {
-        const allOk = await drain();
-        return allOk && (await TT.db.outboxCount()) === 0;
+        return await marked(async () => (await drain()) && (await TT.db.outboxCount()) === 0);
       } finally {
         setStatus(navigator.onLine ? "online" : "offline");
         inflight = null;
@@ -226,6 +162,6 @@
     return navigator.onLine ? "refused" : "offline";
   }
 
-  window.TT = window.TT || {};
-  window.TT.sync = { run, setStatus, statusOf, lastErrors };
+  self.TT = self.TT || {};
+  self.TT.sync = { run, setStatus, statusOf, lastErrors };
 })();

@@ -77,7 +77,7 @@ def push_one(client, db, delivery, upload_root):
     return sent, skipped, folder.get("webUrl")
 
 
-def run(once=True):
+def run():
     cfg = sharepoint.load_config()
     if not cfg:
         log("~/.sharepoint.env missing or incomplete - nothing pushed, nothing lost.")
