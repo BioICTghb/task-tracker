@@ -4,20 +4,30 @@
 {% block title %}Trucks — {{ span }}{% endblock %}
 
 {% macro truck_card(d) %}
-<div class="card mb-3">
+<div class="card mb-3" id="t{{ d.id }}">
   <div class="card-body">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
       <div>
         <span class="h5 me-2">{{ d.truck_number }}</span>
         <span class="badge text-bg-secondary">{{ d.supplier }}</span>
-        {% if d.status == 'started' %}<span class="badge text-bg-warning">IN PROGRESS</span>{% endif %}
-        {% if d.duration %}<span class="fw-semibold ms-1">{{ d.duration }}</span>{% endif %}
+        {% if d.status != 'completed' %}<span class="badge text-bg-{{ {'waiting':'danger','approved':'primary'}.get(d.status,'warning') }}">{{ d.status_label }}</span>{% endif %}
+        <div class="mt-1">
+          {% if d.waited %}Waiting <strong>{{ d.waited }}</strong>{% endif %}
+          {% if d.waited and d.duration %} · {% endif %}
+          {% if d.duration %}Unloading <strong>{{ d.duration }}</strong>{% endif %}
+        </div>
       </div>
       <div class="text-end small text-muted">
-        Started {{ d.created_at|string|truncate(16, True, '', 0) }}{% if d.created_by %} · {{ d.created_by }}{% endif %}
+        Arrived {{ d.created_at|string|truncate(16, True, '', 0) }}{% if d.created_by %} · {{ d.created_by }}{% endif %}
+        {% if d.approved_at %}<br>Approved {{ d.approved_at|string|truncate(16, True, '', 0) }} · {{ d.approved_by }}{% endif %}
+        {% if d.unload_started_at %}<br>Unloading {{ d.unload_started_at|string|truncate(16, True, '', 0) }}{% if d.unload_started_by %} · {{ d.unload_started_by }}{% endif %}{% endif %}
         {% if d.finished_at %}<br>Stopped {{ d.finished_at|string|truncate(16, True, '', 0) }}{% if d.finished_by %} · {{ d.finished_by }}{% endif %}{% endif %}
       </div>
     </div>
+
+    {% if d.status == 'waiting' and can_approve %}
+    <button type="button" class="btn btn-success btn-lg w-100 mb-3 approve" data-key="{{ d.client_key }}">Approve truck {{ d.truck_number }}</button>
+    {% endif %}
 
     <div class="mb-2 small">
       {# Upload state is deliberately visible: a delivery stuck in the queue is
@@ -70,7 +80,9 @@
   </form>
 </div>
 
-{% if not sp_configured %}
+{% include "_notify_card.html" %}
+
+{% if not sp_configured and is_manager %}
 <div class="alert alert-warning">
   <strong>SharePoint is not configured on this server.</strong>
   Deliveries and their photos are being recorded here, but nothing is being sent
@@ -81,7 +93,7 @@
 
 {# Not date-filtered: a truck started yesterday can still be on the yard. #}
 {% if in_progress %}
-<h2 class="h5">In progress now ({{ in_progress|length }})</h2>
+<h2 class="h5">On site now ({{ in_progress|length }})</h2>
 {% for d in in_progress %}{{ truck_card(d) }}{% endfor %}
 {% endif %}
 
@@ -91,4 +103,38 @@
 {% endif %}
 
 {% for d in deliveries %}{{ truck_card(d) }}{% endfor %}
+{% endblock %}
+
+{% block page_script %}
+<script src="{{ url_for('static', filename='js/notify.js') }}?v={{ asset_v }}"></script>
+<script>
+document.querySelectorAll(".approve").forEach((btn) => btn.addEventListener("click", async () => {
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/trucks/approve", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_key: btn.dataset.key }),
+    });
+    if (!res.ok) throw new Error("server said " + res.status);
+    location.reload();
+  } catch (e) {
+    alert("Not approved. Check your connection and try again.");
+    btn.disabled = false;
+  }
+}));
+// Keep an open page current: reload once a truck arrives or moves on.
+const seen = { {% for d in in_progress %}{{ d.client_key|tojson }}: {{ d.status|tojson }}, {% endfor %}};
+async function check() {
+  if (document.visibilityState !== "visible" || document.activeElement.tagName === "INPUT") return;
+  try {
+    const res = await fetch("/api/trucks");
+    if (!res.ok) return;
+    const live = (await res.json()).filter((t) => t.status !== "completed");
+    if (live.length !== Object.keys(seen).length
+        || live.some((t) => seen[t.client_key] !== t.status)) location.reload();
+  } catch (e) { /* offline */ }
+}
+setInterval(check, 20000);
+document.addEventListener("visibilitychange", check);
+</script>
 {% endblock %}

@@ -123,10 +123,11 @@
         timestamp: item.timestamp || new Date().toISOString(),
       }));
     },
-    // Stop a truck. Queued behind its start, so it can never arrive first.
-    async queueTruckStop(clientKey, timestamp) {
+    // Start unloading ("truckstart") or stop ("truckstop"). Queued in order, so a
+    // stop can never arrive before its start.
+    async queueTruckStep(kind, clientKey, timestamp) {
       return tx("outbox", "readwrite", (s) => s.add({
-        kind: "truckstop", client_key: clientKey, timestamp: timestamp,
+        kind: kind, client_key: clientKey, timestamp: timestamp,
       }));
     },
     async queueTruckPhoto(item) {

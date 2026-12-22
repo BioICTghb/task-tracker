@@ -17,6 +17,10 @@
     <div id="truck-time-sub" class="text-muted"></div>
   </div></div>
 
+  <div id="papers" class="truck-thumbs mb-3"></div>
+
+  <button id="btn-approve" class="btn btn-success big-btn w-100 d-none">APPROVE</button>
+  <button id="btn-start" class="btn btn-success big-btn w-100 d-none">START UNLOADING</button>
   <button id="btn-stop" class="btn btn-danger big-btn w-100 d-none">STOP TRUCK</button>
 
   <div id="photo-step" class="d-none">
@@ -38,6 +42,7 @@
 <script>
 const KEY = decodeURIComponent(location.hash.slice(1));
 const MAX_PHOTOS = 10;
+const CAN_APPROVE = {{ can_approve|tojson }};
 const $ = (id) => document.getElementById(id);
 
 let truck = null;
@@ -56,14 +61,27 @@ function render() {
   $("truck-box").classList.toggle("d-none", !truck);
   $("truck-missing").classList.toggle("d-none", !!truck);
   if (!truck) return;
-  const running = truck.status === "started";
+  const st = truck.status;
+  const running = st !== "completed";
   $("truck-number").textContent = truck.truck_number;
   $("truck-meta").textContent = truck.supplier + (truck.started_by ? " · " + truck.started_by : "");
   $("truck-time").textContent = TT.trucks.duration(truck);
-  $("truck-time-sub").textContent = running
-    ? "since " + TT.trucks.clock(truck.startMs)
+  const since = TT.trucks.clock(truck.startMs);
+  $("truck-time-sub").textContent =
+      st === "waiting" ? `waiting for approval, arrived ${since}`
+    : st === "approved" ? `approved${truck.approved_by ? " by " + truck.approved_by : ""}, arrived ${since}`
+    : st === "started" ? "unloading since " + since
     : `${TT.trucks.clock(truck.startMs)} to ${TT.trucks.clock(truck.endMs)}`;
-  $("btn-stop").classList.toggle("d-none", !running);
+  $("btn-approve").classList.toggle("d-none", !(st === "waiting" && CAN_APPROVE));
+  $("btn-start").classList.toggle("d-none", st !== "approved");
+  $("btn-stop").classList.toggle("d-none", st !== "started");
+  // The papers matter to whoever decides, and before unloading.
+  const papers = st === "waiting" || st === "approved" ? truck.papers || [] : [];
+  if ($("papers").dataset.shown !== papers.join()) {      // don't reload them every tick
+    $("papers").dataset.shown = papers.join();
+    $("papers").innerHTML = papers.map((p) =>
+      `<a href="/uploads/${encodeURI(p)}" target="_blank" rel="noopener"><img src="/uploads/${encodeURI(p)}" alt="Papers"></a>`).join("");
+  }
   $("photo-step").classList.toggle("d-none", running);
 
   const total = (truck.photos || 0) + shots.length;
@@ -91,36 +109,61 @@ async function refresh() {
   await reload();
 }
 
-$("btn-stop").addEventListener("click", async () => {
-  // Taken before the question: the time is when they tapped STOP.
-  const stoppedMs = Date.now();
-  if (!confirm(`Stop truck ${truck.truck_number}?\n\nRunning for ${TT.trucks.duration(truck)}.`)) return;
-  $("btn-stop").disabled = true;
-  const timestamp = new Date(stoppedMs).toISOString();
+$("btn-approve").addEventListener("click", async () => {
+  $("btn-approve").disabled = true;
+  $("truck-msg").innerHTML = "";
+  let ok = false;
+  try {
+    ok = (await fetch("/api/trucks/approve", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_key: KEY }),
+    })).ok;
+  } catch (e) { /* no connection */ }
+  if (!ok) $("truck-msg").innerHTML = '<div class="alert alert-danger">Not approved: ' +
+    'no answer from the server. Check your connection and try again.</div>';
+  await refresh();
+  $("btn-approve").disabled = false;
+});
+
+// Start unloading, or stop. Queued on the phone first, so both work with no signal.
+async function step(btn, kind, url, tappedMs, changes) {
+  btn.disabled = true;
+  $("truck-msg").innerHTML = "";
+  const timestamp = new Date(tappedMs).toISOString();
   let saved = true;
   try {
-    await TT.db.queueTruckStop(KEY, timestamp);
+    await TT.db.queueTruckStep(kind, KEY, timestamp);
   } catch (e) {
     // This phone can't store anything (Lockdown Mode, private tab): send it now.
     try {
-      saved = (await fetch("/api/trucks/finish", {
+      saved = (await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ client_key: KEY, timestamp }),
       })).ok;
     } catch (e2) { saved = false; }
   }
   if (!saved) {
-    $("btn-stop").disabled = false;
+    btn.disabled = false;
     $("truck-msg").innerHTML = '<div class="alert alert-danger">This phone could not save ' +
-      'the stop, so the truck is still running. Try again.</div>';
+      'that, so nothing changed. Try again.</div>';
     return;
   }
   // The whole row: a truck known only from the outbox isn't in the cache yet.
-  TT.trucks.remember(KEY, {
-    truck_number: truck.truck_number, supplier: truck.supplier, started_by: truck.started_by,
-    photos: truck.photos || 0, startMs: truck.startMs, status: "completed", endMs: stoppedMs });
+  TT.trucks.remember(KEY, Object.assign({}, truck, changes));
+  btn.disabled = false;
   await reload();
   TT.sync.run().then(refresh);
+}
+// The time is taken before the question: it is when they tapped.
+$("btn-start").addEventListener("click", () => {
+  const now = Date.now();
+  if (!confirm(`Start unloading truck ${truck.truck_number}?`)) return;
+  step($("btn-start"), "truckstart", "/api/trucks/start", now, { status: "started", startMs: now });
+});
+$("btn-stop").addEventListener("click", () => {
+  const now = Date.now();
+  if (!confirm(`Stop truck ${truck.truck_number}?\n\nUnloading for ${TT.trucks.duration(truck)}.`)) return;
+  step($("btn-stop"), "truckstop", "/api/trucks/finish", now, { status: "completed", endMs: now });
 });
 
 $("btn-truck-photo").addEventListener("click", () => TT.photo.choose($("cam-truck")));
@@ -173,6 +216,12 @@ document.querySelectorAll(".leave").forEach((a) => a.addEventListener("click", (
 
 reload().then(refresh);
 setInterval(render, 20000);
+// An operator waiting here should see the approval appear by itself.
+setInterval(() => {
+  if (truck && truck.status === "waiting" && document.visibilityState === "visible") refresh();
+}, 10000);
+// A notification for another truck can land on this same page.
+window.addEventListener("hashchange", () => location.reload());
 // Someone else may have stopped it while this phone was in a pocket.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !saving) refresh();

@@ -74,4 +74,41 @@
     {% endfor %}
   </tbody>
 </table>
+
+<h2 class="h5 mt-5" id="trucks">Truck notifications</h2>
+<p class="text-muted small">
+  <strong>Sound</strong> also sends one reminder after 10 minutes. "Ready to unload" only goes to
+  operators who are working at that moment, and to whoever registered the truck.
+  <strong>Phones</strong> is how many phones have turned notifications on:
+  <a href="/install">instructions</a>.
+</p>
+<div class="table-responsive">
+<table class="table align-middle">
+  <thead class="table-light">
+    <tr><th>Name</th><th>Truck arrived</th><th>Ready to unload</th><th>May approve</th><th>Phones</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for u in users if u.active %}
+    <tr>
+      <td>{{ u.display_name }}</td>
+      {% for field, value in (('notify_arrived', u.arrived), ('notify_ready', u.ready)) %}
+      <td><select name="{{ field }}" form="truck-{{ u.id }}" class="form-select form-select-sm" style="width:auto" aria-label="{{ field|replace('_', ' ') }}">
+        {% for m, label in (('off', 'Off'), ('silent', 'Silent'), ('sound', 'Sound')) %}
+        <option value="{{ m }}" {{ 'selected' if m == value }}>{{ label }}</option>
+        {% endfor %}
+      </select></td>
+      {% endfor %}
+      <td>
+        {% if u.always_approves %}<span class="text-muted small">always</span>
+          {% if u.truck_approver %}<input type="hidden" name="truck_approver" value="1" form="truck-{{ u.id }}">{% endif %}
+        {% else %}<input type="checkbox" class="form-check-input" name="truck_approver" value="1" form="truck-{{ u.id }}" aria-label="May approve" {{ 'checked' if u.truck_approver }}>{% endif %}
+      </td>
+      <td>{{ u.phones }}</td>
+      <td><form id="truck-{{ u.id }}" method="post" action="/admin/users/{{ u.id }}/trucks">
+        <button class="btn btn-outline-secondary btn-sm">Save</button></form></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
 {% endblock %}

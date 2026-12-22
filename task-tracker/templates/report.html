@@ -108,10 +108,10 @@
    and would bury the jobs it is actually about. #}
 {% if trucks %}
 <div class="mb-4">
-  <h2 class="h5 mb-3 mt-4">Trucks unloaded — {{ trucks|rejectattr('status', 'equalto', 'started')|list|length }}</h2>
+  <h2 class="h5 mb-3 mt-4">Trucks unloaded — {{ trucks|selectattr('status', 'equalto', 'completed')|list|length }}</h2>
   <table class="table table-bordered align-middle">
     <thead><tr>
-      <th>Truck</th><th>Supplier</th><th>Started</th><th>Duration</th><th>By</th><th>Photos</th>
+      <th>Truck</th><th>Supplier</th><th>Arrived</th><th>Waited</th><th>Unloading</th><th>By</th><th>Photos</th>
     </tr></thead>
     <tbody>
       {% for d in trucks %}
@@ -119,8 +119,9 @@
         <td class="fw-semibold">{{ d.truck_number }}</td>
         <td>{{ d.supplier }}</td>
         <td>{{ d.created_at|string|truncate(16, True, '', 0) }}</td>
-        <td>{{ d.duration or "—" }}{% if d.status == 'started' %}
-          <span class="badge text-bg-warning">in progress</span>{% endif %}</td>
+        <td>{{ d.waited or "—" }}</td>
+        <td>{{ d.duration or "—" }}{% if d.status != 'completed' %}
+          <span class="badge text-bg-warning">{{ d.status_label|lower }}</span>{% endif %}</td>
         <td>{{ d.created_by or "—" }}</td>
         <td>
           {% if d.photos %}

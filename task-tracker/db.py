@@ -189,6 +189,33 @@ def _sqlite_init_schema(conn):
         );
         """
     )
+    # Phones that said yes to notifications. The address belongs to one browser on
+    # one phone; user_id follows whoever is logged in on it.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS push_subs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL
+        );
+        """
+    )
+    # What truck_notify.py already sent, so nobody hears the same thing twice.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS truck_notices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          delivery_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          sent_at TIMESTAMP NOT NULL,
+          UNIQUE (delivery_id, user_id, kind)
+        );
+        """
+    )
     # Idempotent migrations for databases created before these columns existed.
     for ddl in (
         "ALTER TABLE tasks ADD COLUMN is_extra INTEGER NOT NULL DEFAULT 0",
@@ -237,6 +264,16 @@ def _sqlite_init_schema(conn):
         # Minted on the phone per photo. The server numbers keyed photos itself,
         # so two phones adding to one truck can't overwrite each other.
         "ALTER TABLE truck_photos ADD COLUMN photo_key TEXT",
+        # Approval step: waiting -> approved -> started -> completed. created_at is
+        # the arrival. No unload_started_at = from before this step existed.
+        "ALTER TABLE truck_deliveries ADD COLUMN approved_at TIMESTAMP",
+        "ALTER TABLE truck_deliveries ADD COLUMN approved_by TEXT",
+        "ALTER TABLE truck_deliveries ADD COLUMN unload_started_at TIMESTAMP",
+        "ALTER TABLE truck_deliveries ADD COLUMN unload_started_by TEXT",
+        # off | silent | sound; NULL = the default for the role (truck_notify.wants).
+        "ALTER TABLE users ADD COLUMN notify_arrived TEXT",
+        "ALTER TABLE users ADD COLUMN notify_ready TEXT",
+        "ALTER TABLE users ADD COLUMN truck_approver INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             conn.execute(ddl)

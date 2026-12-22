@@ -115,7 +115,7 @@
           <span class="dot {{ {'done':'bg-success','failed':'bg-danger','uploading':'bg-info'}.get(d.upload_state,'bg-warning') }}"></span>
           <strong>{{ d.truck_number }}</strong>
           <span class="text-muted">{{ d.supplier }}</span>
-          {% if d.status == 'started' %}<span class="badge text-bg-warning">in progress {{ d.duration }}</span>
+          {% if d.status != 'completed' %}<span class="badge text-bg-{{ {'waiting':'danger','approved':'primary'}.get(d.status,'warning') }}">{{ d.status_label|lower }} {{ d.duration or d.waited }}</span>
           {% elif d.duration %}<span class="text-muted">{{ d.duration }}</span>{% endif %}
         </span>
         <span class="small text-nowrap ps-2 {{ 'text-danger' if d.upload_state == 'failed' else 'text-muted' }}">

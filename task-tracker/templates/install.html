@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Install the app{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Put Task Tracker on your phone</h1>
+
+<div id="ios" class="card mb-3"><div class="card-body">
+  <h2 class="h5">iPhone</h2>
+  <ol class="mb-0">
+    <li>Open <strong>biopower-tasks.org</strong> in <strong>Safari</strong>, in a normal (not private) tab.</li>
+    <li>Tap the <strong>Share</strong> button, the square with the arrow pointing up. If you don't see it, tap <strong>&hellip;</strong> first.</li>
+    <li>Scroll down and tap <strong>Add to Home Screen</strong>. If you see <strong>Open as Web App</strong>, leave it on.</li>
+    <li>Tap <strong>Add</strong>.</li>
+    <li>Close Safari and open <strong>Tasks</strong> from your home screen. Log in once more.</li>
+    <li>If you see <strong>Turn on truck notifications</strong>, tap it, then tap <strong>Allow</strong>.</li>
+  </ol>
+  <div class="small text-muted mt-2">Needs iOS 16.4 or newer. Check in Settings &rarr; General &rarr; About.</div>
+</div></div>
+
+<div id="android" class="card mb-3"><div class="card-body">
+  <h2 class="h5">Android</h2>
+  <ol class="mb-0">
+    <li>Open <strong>biopower-tasks.org</strong> in <strong>Chrome</strong> and log in.</li>
+    <li>Tap the <strong>&#8942;</strong> menu at the top right.</li>
+    <li>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong>, then <strong>Install</strong>.</li>
+    <li>Open <strong>Tasks</strong> from your home screen.</li>
+    <li>If you see <strong>Turn on truck notifications</strong>, tap it, then tap <strong>Allow</strong>.</li>
+  </ol>
+</div></div>
+
+{% if current_user %}
+<div class="card mb-3"><div class="card-body">
+  <h2 class="h5">Check that it works</h2>
+  <p class="mb-2">Open this page from the home-screen icon, tap the button, then lock your phone.</p>
+  <button id="btn-test" type="button" class="btn btn-primary w-100">Send me a test notification</button>
+  <div id="test-msg" class="mt-2"></div>
+</div></div>
+{% endif %}
+{% endblock %}
+{% block page_script %}
+<script src="{{ url_for('static', filename='js/notify.js') }}?v={{ asset_v }}"></script>
+<script>
+// Their own phone's steps first.
+if (/Android/.test(navigator.userAgent)) {
+  const ios = document.getElementById("ios");
+  ios.parentNode.insertBefore(document.getElementById("android"), ios);
+}
+const testBtn = document.getElementById("btn-test");
+if (testBtn) testBtn.addEventListener("click", async () => {
+  const msg = document.getElementById("test-msg");
+  if (!TT.notify.supported) {
+    msg.textContent = TT.notify.isIOS && !TT.notify.installed
+      ? "Open the app from your home screen first, then try again here."
+      : "This browser can't show notifications.";
+    return;
+  }
+  testBtn.disabled = true;
+  try {
+    if (await TT.notify.enable() !== "granted") {
+      msg.textContent = "Notifications are blocked. Allow them for this app in the phone's settings.";
+    } else {
+      const r = await (await fetch("/api/push/test", { method: "POST" })).json();
+      msg.textContent = r.sent ? "Sent. It should appear within a few seconds."
+                               : "It could not be sent. Tell Sebastien.";
+    }
+  } catch (e) { msg.textContent = "That didn't work. Check your connection and try again."; }
+  testBtn.disabled = false;
+});
+</script>
+{% endblock %}

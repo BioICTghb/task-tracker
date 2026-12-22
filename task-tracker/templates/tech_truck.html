@@ -4,7 +4,7 @@
 {% block content %}
 <a href="/tech#trucks" class="btn btn-link px-0 mb-2">&larr; Trucks</a>
 
-<h1 class="h3 mb-3">Start truck</h1>
+<h1 class="h3 mb-3">Truck arrived</h1>
 
 <div class="mb-3">
   <label for="truck-number" class="form-label fw-semibold">Truck number</label>
@@ -35,7 +35,7 @@
   <div id="papers-strip" class="photo-strip mt-2"></div>
 </div>
 
-<button id="btn-send" class="btn btn-success big-btn w-100" disabled>START TRUCK</button>
+<button id="btn-send" class="btn btn-success big-btn w-100" disabled>TRUCK ARRIVED</button>
 <div id="truck-msg" class="mt-3"></div>
 {% endblock %}
 
@@ -116,8 +116,8 @@ document.getElementById("btn-send").addEventListener("click", async () => {
   const startedMs = Date.now();
   const number = document.getElementById("truck-number").value.trim();
   const running = (await TT.trucks.list()).some(
-    (t) => t.status === "started" && t.truck_number === number);
-  if (running && !confirm(`Truck ${number} is already in progress. Start it again?`)) {
+    (t) => t.status !== "completed" && t.truck_number === number);
+  if (running && !confirm(`Truck ${number} is already on site. Add it again?`)) {
     btn.disabled = false;
     return;
   }
@@ -131,7 +131,7 @@ document.getElementById("btn-send").addEventListener("click", async () => {
     await TT.db.queueTruck({
       client_key: key, truck_number: number, supplier: supplierSel.value,
       papers_expected: shots.papers.length, photos_expected: 0,
-      status: "started", timestamp: new Date(startedMs).toISOString(),
+      status: "waiting", timestamp: new Date(startedMs).toISOString(),
     });
     for (const slot of ["papers"]) {
       for (let i = 0; i < shots[slot].length; i++) {
@@ -149,7 +149,7 @@ document.getElementById("btn-send").addEventListener("click", async () => {
   }
 
   TT.trucks.remember(key, { truck_number: number, supplier: supplierSel.value,
-                            status: "started", startMs: startedMs });
+                            status: "waiting", papers: [], startMs: startedMs });
   shots.papers.length = 0;
   TT.sync.run();
   location.href = "/tech#trucks";

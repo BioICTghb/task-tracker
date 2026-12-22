@@ -251,13 +251,26 @@ not affect the live site.
   `display_name` are different strings. The alert strip renders only when there is
   something in it (refused roster import, failed truck upload). Role routing is
   unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
+- **Truck approval + notifications** (1.10.0): `status` runs waiting → approved → started →
+  completed. `created_at` is the **arrival**, `unload_started_at` the start of unloading
+  (NULL = from before this step, then timed from arrival); waiting and unloading are shown
+  as two times. Approvers: `MANAGER_ROLES`, the `transport` role (sees only `/trucks`), and
+  anyone with `users.truck_approver`. Unloading is **locked until approved** (409, kept in
+  the outbox). Approving itself is online-only, never queued. Status `started` on create is
+  1.9 phones' queues; keep accepting it.
+  `truck_notify.py` sends Web Push from cron and via `kick()` right after an arrival or
+  approval, never in the request. It derives what to send from truck state + `truck_notices`,
+  so reruns are harmless. Per person: `notify_arrived` / `notify_ready` = off | silent |
+  sound (sound = one reminder after 10 min; NULL = role default). "Ready" goes only to
+  operators clocked in or rostered *now* (`SHIFT_HOURS`) plus whoever registered the truck.
+  The key pair is `~/.webpush_key.pem` on the VM (0600, never in git); replacing it silently
+  disconnects every phone. iPhones need the app on the home screen: `/install` (public).
 - **Truck workflow** (start → stop, 1.9.0): the Truck tile swaps `/tech` to `#trucks`, a
-  view of the same page where Extra job becomes **Start truck** and Truck becomes **Job
-  list** (shift and Rent are hidden there). Start (`/tech/truck`) takes number, supplier and 1–3 papers and runs the clock;
+  view of the same page where Extra job becomes **Truck arrived** and Truck becomes **Job
+  list** (shift and Rent are hidden there). Arrival (`/tech/truck`) takes number, supplier and 1–3 papers;
   Stop (`/tech/truck/stop#<client_key>`) records the *tap* time first, then offers 0–10
   optional photos, so forgetting the photos never leaves a truck running. Any operator can
-  stop any truck; the earliest tap wins. `created_at` is the start, `finished_at` the stop,
-  `status` started/completed (default completed: older rows and pre-1.9 submissions still
+  stop any truck; the earliest tap wins. `finished_at` is the stop; `status` defaults to completed (because older rows and pre-1.9 submissions still
   queued on a phone were one-step). Duration is **real elapsed time**, not cut to the
   08:00–16:00 shift. `static/js/trucks.js` merges the cached list with the outbox so it
   works offline. Truck photos carry a `photo_key` and the *server* numbers them, so two

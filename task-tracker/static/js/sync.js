@@ -93,12 +93,14 @@
           }
           continue;
         }
-        // Incoming truck: its start, and later its stop. Both idempotent on
-        // client_key. A stop answered with 409 is waiting for its start to land,
-        // so it stays queued.
-        if (item.kind === "truck" || item.kind === "truckstop") {
+        // Incoming truck: its arrival, the start of unloading, and the stop. All
+        // idempotent on client_key. A 409 means the step before it hasn't landed
+        // yet, so it stays queued.
+        const truckUrl = { truck: "/api/trucks", truckstart: "/api/trucks/start",
+                           truckstop: "/api/trucks/finish" }[item.kind];
+        if (truckUrl) {
           try {
-            const res = await fetch(item.kind === "truck" ? "/api/trucks" : "/api/trucks/finish", {
+            const res = await fetch(truckUrl, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({

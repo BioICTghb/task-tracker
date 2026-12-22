@@ -31,6 +31,7 @@ const SHELL = [
   "/static/js/sync.js?v=__ASSET_VERSION__",
   "/static/js/app.js?v=__ASSET_VERSION__",
   "/static/js/trucks.js?v=__ASSET_VERSION__",
+  "/static/js/notify.js?v=__ASSET_VERSION__",
   "/static/icons/icon-192.svg",
   "/static/icons/icon-512.svg",
   "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css",
@@ -102,6 +103,32 @@ self.addEventListener("fetch", (event) => {
       });
     })
   );
+});
+
+/* ---------------- Notifications (sent by truck_notify.py) ------------------- */
+self.addEventListener("push", (event) => {
+  let d = {};
+  try { d = event.data.json(); } catch (e) { /* show something: a push that shows nothing costs the permission */ }
+  const tag = d.tag || "tasks";
+  event.waitUntil(self.registration.showNotification(d.title || "Task Tracker", {
+    body: d.body || "", tag, renotify: true, silent: !!d.silent,
+    icon: "/static/icons/icon-192.png", badge: "/static/icons/badge-96.png",
+    data: { url: d.url || "/" },
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data.url, self.location.origin).href;
+  event.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))[0];
+    if (open) {
+      try {
+        const page = await open.navigate(url);
+        if (page) return page.focus();
+      } catch (e) { /* not ours to navigate: open a new one */ }
+    }
+    return self.clients.openWindow(url);
+  })());
 });
 
 /* ---------------- Background Sync: drain the outbox from the SW ------------- */

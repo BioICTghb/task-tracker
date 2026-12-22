@@ -24,6 +24,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from config import Config
 import db
 import sharepoint
+import truck_notify
 
 # Pillow is used server-side as a safety net: normalise uploads that aren't already
 # JPEG (notably iPhone HEIC saved with a .jpg name) into browser-displayable JPEG.
@@ -39,7 +40,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.9.1"
+APP_VERSION = "1.10.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -62,7 +63,15 @@ MANAGER_ROLES = {"manager", "developer"}
 # Assignable roles and how they're labelled. 'developer' is manager-level with a
 # different title, so it must never be presented as an operator.
 ROLE_LABELS = {"manager": "Manager", "developer": "Developer", "technician": "Operator",
-               "hr": "HR"}
+               "hr": "HR", "transport": "Transport"}
+
+# Who may open the Trucks page. 'transport' (the transport manager) sees nothing
+# else; HR has it because the laborant uses that login.
+TRUCK_ROLES = MANAGER_ROLES | {"transport", "hr"}
+
+# waiting -> approved -> started -> completed. created_at is the arrival.
+TRUCK_STATUS_LABELS = {"waiting": "WAITING FOR APPROVAL", "approved": "READY TO UNLOAD",
+                       "started": "UNLOADING", "completed": "DONE"}
 
 # Who may see and edit the hourly rates. Deliberately NOT every manager: a wage is
 # not operational information, and the fewer logins that can read it the better.
@@ -352,7 +361,7 @@ def create_app():
     ensure_seed_manager()
     baseline_schedule_seen()
 
-    PUBLIC_ENDPOINTS = {"login", "static", "service_worker", "manifest", "healthz"}
+    PUBLIC_ENDPOINTS = {"login", "install", "static", "service_worker", "manifest", "healthz"}
 
     def current_user():
         return session.get("user")
@@ -406,6 +415,7 @@ def create_app():
                 # Templates must not re-implement who counts as a manager: HR is
                 # not a technician but must not see the operational pages either.
                 "is_manager": role in MANAGER_ROLES,
+                "can_see_trucks": role in TRUCK_ROLES,
                 "can_edit_rates": role in RATE_ROLES}
 
     def rates_required(fn):
@@ -598,6 +608,8 @@ def create_app():
             return redirect(url_for("tech_list"))
         if role == "hr":
             return redirect(url_for("hr_rates"))
+        if role == "transport":
+            return redirect(url_for("trucks"))
         ensure_todays_dailies()
         return render_template("dashboard.html", **dashboard_data())
 
@@ -674,7 +686,7 @@ def create_app():
             "missing": missing,
             "rostered_count": len(rostered.get("entries", [])),
             "trucks": open_truck_rows() + [d for d in truck_rows(today, today)
-                                           if d["status"] != "started"],
+                                           if d["status"] == "completed"],
             "alerts": alerts,
         }
 
@@ -683,9 +695,14 @@ def create_app():
     @manager_required
     def admin():
         users = db.query(
-            "SELECT id, username, display_name, role, active, created_at "
+            "SELECT id, username, display_name, role, active, created_at, notify_arrived, "
+            "notify_ready, truck_approver, "
+            "(SELECT COUNT(*) FROM push_subs p WHERE p.user_id=users.id) AS phones "
             "FROM users ORDER BY role, username"
         )
+        for u in users:
+            u["arrived"], u["ready"] = truck_notify.wants(u)
+            u["always_approves"] = u["role"] in MANAGER_ROLES | {"transport"}
         return render_template("admin.html", users=users, msg=request.args.get("msg"),
                                role_labels=ROLE_LABELS)
 
@@ -736,6 +753,7 @@ def create_app():
         target = db.query("SELECT role FROM users WHERE id=%s", (uid,), one=True)
         if target and target["role"] in MANAGER_ROLES and _manager_level_count() <= 1:
             return redirect(url_for("admin", msg="Keep at least one manager-level account."))
+        db.execute("DELETE FROM push_subs WHERE user_id=%s", (uid,))
         db.execute("DELETE FROM users WHERE id=%s", (uid,))
         return redirect(url_for("admin", msg="Operator removed."))
 
@@ -1494,8 +1512,17 @@ def create_app():
         return redirect(url_for("manage_tasks", saved=task_id,
                                 filter="daily" if new else None))
 
+    @app.route("/install")
+    def install():
+        """How to put the app on a phone's home screen. Public, so the link can be
+        sent to someone who hasn't logged in yet."""
+        return render_template("install.html")
+
     @app.route("/tech")
     def tech_list():
+        # The home-screen icon always opens /tech; these logins have no job list.
+        if effective_role() in ("transport", "hr"):
+            return redirect(url_for("trucks"))
         show_rent = (current_user() or {}).get("username") in RENT_USERNAMES
         return render_template("technician_list.html", show_rent=show_rent)
 
@@ -1524,9 +1551,17 @@ def create_app():
 
     @app.route("/tech/truck/stop")
     def tech_truck_stop():
-        """Stop a truck, then optionally add photos. The truck's client_key is in
-        the URL fragment, so one cached page serves every truck offline."""
-        return render_template("tech_truck_stop.html")
+        """One truck: approve, start unloading, stop, add photos - whichever is next.
+        Its client_key is in the URL fragment, so one cached page serves every truck
+        offline."""
+        return render_template("tech_truck_stop.html", can_approve=can_approve_trucks())
+
+    def can_approve_trucks():
+        if effective_role() in MANAGER_ROLES | {"transport"}:
+            return True
+        row = db.query("SELECT truck_approver FROM users WHERE id=%s",
+                       (current_user()["id"],), one=True)
+        return bool(row and row["truck_approver"])
 
     _JOB_SELECT = """
             SELECT t.id, t.title, t.status, t.created_at, t.started_at, t.completed_at,
@@ -1721,10 +1756,10 @@ def create_app():
         return with_truck_details(rows)
 
     def open_truck_rows():
-        """Every truck still being unloaded, longest first. Not date-filtered:
-        one started before midnight is still on the yard today."""
+        """Every truck still on site, longest first. Not date-filtered: one that
+        came before midnight is still on the yard today."""
         return with_truck_details(db.query(
-            "SELECT * FROM truck_deliveries WHERE status='started' ORDER BY created_at"))
+            "SELECT * FROM truck_deliveries WHERE status<>'completed' ORDER BY created_at"))
 
     def truck_dt(value):
         try:
@@ -1733,12 +1768,27 @@ def create_app():
             return None
 
     def truck_seconds(row):
-        """Real time from start to stop (or to now). Unlike jobs this is not cut to
-        the 08:00-16:00 shift: trucks unload at night. None when never timed."""
-        start = truck_dt(row["created_at"])
-        end = (now_local().replace(tzinfo=None) if row["status"] == "started"
-               else truck_dt(row["finished_at"]))
-        return max(0, int((end - start).total_seconds())) if start and end else None
+        """(waited, unloading) in seconds: arrival until unloading starts, then until
+        it stops; a phase still running counts to now. Real elapsed time, not cut to
+        the 08:00-16:00 shift like jobs are: trucks unload at night. None = not timed,
+        or not reached yet."""
+        now = now_local().replace(tzinfo=None)
+        arrived, began = truck_dt(row["created_at"]), truck_dt(row["unload_started_at"])
+
+        def between(a, b):
+            return max(0, int((b - a).total_seconds())) if a and b else None
+        if row["status"] in ("waiting", "approved"):
+            return between(arrived, now), None
+        # No unload_started_at: from before the approval step, timed from arrival.
+        return (between(arrived, began),
+                between(began or arrived, now if row["status"] == "started"
+                        else truck_dt(row["finished_at"])))
+
+    def truck_time_text(secs):
+        if secs is None:
+            return ""
+        return ("%d min" % (secs // 60) if secs < 3600
+                else "%dh %02dm" % (secs // 3600, secs % 3600 // 60))
 
     def with_truck_details(rows):
         """Attach photos, counts and duration to truck_deliveries rows."""
@@ -1758,18 +1808,20 @@ def create_app():
             # Photos added after stopping are never announced up front.
             r["expected"] = max(len(r["photos"]),
                                 (r["papers_expected"] or 0) + (r["photos_expected"] or 0))
-            secs = truck_seconds(r)
-            r["duration"] = ("" if secs is None else "%d min" % (secs // 60) if secs < 3600
-                             else "%dh %02dm" % (secs // 3600, secs % 3600 // 60))
+            waited, unloading = truck_seconds(r)
+            r["waited"], r["duration"] = truck_time_text(waited), truck_time_text(unloading)
+            r["status_label"] = TRUCK_STATUS_LABELS.get(r["status"], r["status"])
         return rows
 
     @app.route("/trucks")
-    @manager_required
     def trucks():
+        if effective_role() not in TRUCK_ROLES:
+            abort(403)
         d_from, d_to = parse_range()
         return render_template("trucks.html", in_progress=open_truck_rows(),
+                               can_approve=can_approve_trucks(),
                                deliveries=[d for d in truck_rows(d_from, d_to)
-                                           if d["status"] != "started"],
+                                           if d["status"] == "completed"],
                                d_from=d_from, d_to=d_to,
                                sp_configured=sharepoint.configured())
 
@@ -2008,6 +2060,55 @@ def create_app():
         return jsonify({"id": new_id, "title": title, "status": "open"}), 201
 
     # ------------------------------------------------------------- trucks
+    # ------------------------------------------------------------- notifications
+    @app.route("/api/push/config")
+    def api_push_config():
+        """What a page needs to offer notifications: the public key, and whether
+        this account gets any at all."""
+        if not truck_notify.configured():
+            return jsonify({"key": None, "wanted": False})
+        u = db.query("SELECT role, notify_arrived, notify_ready FROM users WHERE id=%s",
+                     (current_user()["id"],), one=True)
+        return jsonify({"key": truck_notify.public_key(),
+                        "wanted": bool(u) and truck_notify.wants(u) != ("off", "off")})
+
+    @app.route("/api/push/subscribe", methods=["POST"])
+    def api_push_subscribe():
+        """Remember this phone. Also called on later visits, so a shared phone
+        follows whoever is logged in on it."""
+        data = request.get_json(silent=True) or {}
+        keys = data.get("keys") or {}
+        if (not truck_notify.valid_endpoint(data.get("endpoint"))
+                or not keys.get("p256dh") or not keys.get("auth")):
+            return jsonify({"error": "invalid subscription"}), 400
+        db.execute("DELETE FROM push_subs WHERE endpoint=%s", (data["endpoint"],))
+        db.execute("INSERT INTO push_subs (user_id, endpoint, p256dh, auth, created_at) "
+                   "VALUES (%s,%s,%s,%s,%s)",
+                   (current_user()["id"], data["endpoint"], keys["p256dh"], keys["auth"],
+                    now_local().strftime("%Y-%m-%d %H:%M:%S")))
+        return jsonify({"ok": True})
+
+    @app.route("/api/push/test", methods=["POST"])
+    def api_push_test():
+        """Send yourself one. In the request on purpose: whoever taps the button
+        wants to know right now whether it works."""
+        sent, failed = truck_notify.send_to_user(db, current_user()["id"], {
+            "title": "Notifications work", "body": "This is how a truck message looks.",
+            "url": "/", "tag": "test", "silent": False})
+        return jsonify({"sent": sent, "failed": failed})
+
+    @app.route("/admin/users/<int:uid>/trucks", methods=["POST"])
+    @manager_required
+    def admin_set_trucks(uid):
+        """What someone hears about trucks, and whether they may approve them."""
+        arrived, ready = request.form.get("notify_arrived"), request.form.get("notify_ready")
+        if arrived not in truck_notify.MODES or ready not in truck_notify.MODES:
+            abort(400)
+        db.execute("UPDATE users SET notify_arrived=%s, notify_ready=%s, truck_approver=%s "
+                   "WHERE id=%s",
+                   (arrived, ready, 1 if request.form.get("truck_approver") else 0, uid))
+        return redirect(url_for("admin", msg="Truck settings saved.") + "#trucks")
+
     @app.route("/api/trucks", methods=["GET"])
     def api_trucks():
         """The operators' truck list: everything in progress, plus trucks stopped
@@ -2016,31 +2117,78 @@ def create_app():
         rows = open_truck_rows() + with_truck_details(db.query(
             "SELECT * FROM truck_deliveries WHERE status='completed' AND finished_at >= %s "
             "ORDER BY finished_at DESC", (since,)))
-        return jsonify([{
-            "client_key": r["client_key"], "truck_number": r["truck_number"],
-            "supplier": r["supplier"], "status": r["status"],
-            "started_by": r["created_by"], "started_at": str(r["created_at"])[:16],
-            "seconds": truck_seconds(r),
-            "photos": sum(1 for p in r["photos"] if p["slot"] == "truck"),
-        } for r in rows])
+        out = []
+        for r in rows:
+            waited, unloading = truck_seconds(r)
+            on_site = r["status"] in ("waiting", "approved")
+            out.append({
+                "client_key": r["client_key"], "truck_number": r["truck_number"],
+                "supplier": r["supplier"], "status": r["status"],
+                "started_by": r["created_by"], "approved_by": r["approved_by"],
+                # The phase it is in: waiting since arrival, or unloading.
+                "started_at": str(r["created_at"] if on_site
+                                  else r["unload_started_at"] or r["created_at"])[:16],
+                "seconds": waited if on_site else unloading,
+                "papers": [p["file_path"] for p in r["photos"] if p["slot"] == "papers"],
+                "photos": sum(1 for p in r["photos"] if p["slot"] == "truck"),
+            })
+        return jsonify(out)
+
+    @app.route("/api/trucks/approve", methods=["POST"])
+    def api_approve_truck():
+        """Clear a truck for unloading. The first approval counts. Not queued
+        offline: an approval that lands an hour later helps nobody."""
+        if not can_approve_trucks():
+            return jsonify({"error": "not allowed to approve trucks"}), 403
+        key = ((request.get_json(silent=True) or {}).get("client_key") or "").strip()
+        db.execute("UPDATE truck_deliveries SET status='approved', approved_at=%s, "
+                   "approved_by=%s WHERE client_key=%s AND status='waiting'",
+                   (now_local().strftime("%Y-%m-%d %H:%M:%S"), current_user()["name"], key))
+        row = db.query("SELECT status, approved_by FROM truck_deliveries WHERE client_key=%s",
+                       (key,), one=True)
+        if not row:
+            return jsonify({"error": "unknown truck"}), 404
+        truck_notify.kick()
+        return jsonify({"ok": True, "status": row["status"], "approved_by": row["approved_by"]})
+
+    @app.route("/api/trucks/start", methods=["POST"])
+    def api_start_truck():
+        """Start unloading. Body: {client_key, timestamp} - the tap time. Only once
+        approved: until then a 409, which sync.js keeps and retries. With two phones
+        the earliest tap wins."""
+        data = request.get_json(silent=True) or {}
+        key = (data.get("client_key") or "").strip()
+        if not key:
+            return jsonify({"error": "client_key required"}), 400
+        row = db.query("SELECT id, status, approved_at FROM truck_deliveries WHERE client_key=%s",
+                       (key,), one=True)
+        if not row or row["status"] == "waiting":
+            return jsonify({"error": "truck not approved yet"}), 409
+        began = max(parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
+                    str(row["approved_at"] or "")[:19])
+        db.execute("UPDATE truck_deliveries SET unload_started_at=%s, unload_started_by=%s, "
+                   "status=CASE WHEN status='approved' THEN 'started' ELSE status END "
+                   "WHERE id=%s AND (status='approved' OR unload_started_at > %s)",
+                   (began, current_user()["name"], row["id"], began))
+        return jsonify({"ok": True, "id": row["id"]})
 
     @app.route("/api/trucks/finish", methods=["POST"])
     def api_finish_truck():
         """Stop a truck. Body: {client_key, timestamp} - the tap time, not the sync
         time. The earliest tap wins, whichever phone syncs first; a replay changes
         nothing.
-        409 = the start hasn't synced yet; sync.js keeps the stop queued."""
+        409 = its arrival or start hasn't synced yet; sync.js keeps the stop queued."""
         data = request.get_json(silent=True) or {}
         key = (data.get("client_key") or "").strip()
         if not key:
             return jsonify({"error": "client_key required"}), 400
-        row = db.query("SELECT id, created_at FROM truck_deliveries WHERE client_key=%s",
-                       (key,), one=True)
-        if not row:
+        row = db.query("SELECT id, status, created_at, unload_started_at "
+                       "FROM truck_deliveries WHERE client_key=%s", (key,), one=True)
+        if not row or row["status"] in ("waiting", "approved"):
             return jsonify({"error": "truck not started yet"}), 409
         # Two phones' clocks can disagree; a truck never stops before it started.
         finished = max(parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
-                       str(row["created_at"])[:19])
+                       str(row["unload_started_at"] or row["created_at"])[:19])
         db.execute("UPDATE truck_deliveries SET status='completed', finished_at=%s, "
                    "finished_by=%s WHERE id=%s AND (finished_at IS NULL OR finished_at > %s)",
                    (finished, (current_user() or {}).get("name"), row["id"], finished))
@@ -2049,8 +2197,10 @@ def create_app():
     @app.route("/api/trucks", methods=["POST"])
     def api_create_truck():
         """Record an incoming truck. Body: {client_key, truck_number, supplier,
-        timestamp, papers_expected, photos_expected, status}. status 'started' runs
-        the clock; without it this is a pre-1.9 one-step submission, already done.
+        timestamp, papers_expected, photos_expected, status}. status 'waiting' is
+        an arrival that needs approval. 'started' (1.9: no approval step) and no status
+        at all (before that: one-step, already done) can still come from a phone's
+        queue.
 
         Idempotent on client_key: the phone mints it before anything is sent, so a
         submission replayed from the offline queue returns the same delivery
@@ -2079,8 +2229,10 @@ def create_app():
              parse_ts(data.get("timestamp")).strftime("%Y-%m-%d %H:%M:%S"),
              int(data.get("papers_expected") or 0),
              int(data.get("photos_expected") or 0),
-             "started" if data.get("status") == "started" else "completed"),
+             data["status"] if data.get("status") in ("waiting", "started") else "completed"),
         )
+        if data.get("status") == "waiting":
+            truck_notify.kick()
         return jsonify({"id": new_id}), 201
 
     @app.route("/api/trucks/photo", methods=["POST"])

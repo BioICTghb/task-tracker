@@ -3,7 +3,9 @@
  * is still in the outbox laid over it, so a truck started or stopped with no
  * signal shows up straight away. Exposed as window.TT.trucks.
  *
- * Times are {startMs, endMs} on this phone's clock.
+ * status: waiting (for approval) -> approved -> started (unloading) -> completed.
+ * startMs is the start of the phase it is in: arrival while waiting or approved,
+ * unloading after that. Times are on this phone's clock.
  */
 (function () {
   const LS = "tt-trucks";
@@ -32,30 +34,34 @@
     rows.forEach((t) => { byKey[t.client_key] = t; });
     for (const i of await TT.db.getOutbox()) {
       let t = byKey[i.client_key];
-      if (i.kind === "truck" && i.status === "started" && !t) {
+      if (i.kind === "truck" && i.status && !t) {
         t = byKey[i.client_key] = {
           client_key: i.client_key, truck_number: i.truck_number, supplier: i.supplier,
-          status: "started", startMs: Date.parse(i.timestamp), photos: 0,
+          status: i.status, startMs: Date.parse(i.timestamp), photos: 0, papers: [],
         };
         rows.push(t);
       }
-      if (!t || !["truck", "truckstop", "truckphoto"].includes(i.kind)) continue;
+      if (!t || !["truck", "truckstart", "truckstop", "truckphoto"].includes(i.kind)) continue;
       t.pending = true;
+      if (i.kind === "truckstart" && t.status === "approved") {
+        t.status = "started";
+        t.startMs = Date.parse(i.timestamp);
+      }
       if (i.kind === "truckstop" && t.status === "started") {
         t.status = "completed";
         t.endMs = Date.parse(i.timestamp);
       }
       if (i.kind === "truckphoto" && i.slot === "truck") t.photos += 1;
     }
-    // In progress first, longest running on top; then the most recently stopped.
-    return rows.sort((a, b) => (a.status !== b.status)
-      ? (a.status === "started" ? -1 : 1)
-      : (a.status === "started" ? a.startMs - b.startMs : (b.endMs || 0) - (a.endMs || 0)));
+    // What an operator can act on first, longest on top; then recently stopped.
+    const order = { approved: 0, started: 1, waiting: 2, completed: 3 };
+    return rows.sort((a, b) => order[a.status] - order[b.status]
+      || (a.status === "completed" ? (b.endMs || 0) - (a.endMs || 0) : a.startMs - b.startMs));
   }
 
   async function queuedKeys() {
     return (await TT.db.getOutbox())
-      .filter((i) => i.kind === "truck" || i.kind === "truckstop").map((i) => i.key);
+      .filter((i) => ["truck", "truckstart", "truckstop"].includes(i.kind)).map((i) => i.key);
   }
 
   // Fetch the live list. Throws when offline; the caller keeps what it has.
@@ -76,13 +82,15 @@
       const [y, mo, d, h, mi] = r.started_at.split(/[- T:]/).map(Number);
       // A running truck counts from the server's elapsed time, so a phone with
       // the wrong clock still shows the right duration.
-      const startMs = r.status === "started"
+      const running = r.status !== "completed";
+      const startMs = running
         ? Date.now() - (r.seconds || 0) * 1000
         : new Date(y, mo - 1, d, h, mi).getTime();
       return {
         client_key: r.client_key, truck_number: r.truck_number, supplier: r.supplier,
         status: r.status, started_by: r.started_by, photos: r.photos, startMs,
-        endMs: r.status === "started" ? null : startMs + (r.seconds || 0) * 1000,
+        approved_by: r.approved_by, papers: r.papers || [],
+        endMs: running ? null : startMs + (r.seconds || 0) * 1000,
       };
     }));
   }
