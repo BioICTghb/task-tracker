@@ -1,0 +1,63 @@
+{# Pieces shared by the start pages of every role. Import "with context". #}
+{% macro svg(paths) %}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ paths|safe }}</svg>{% endmacro %}
+
+{% set PAGES = {
+  "schedule": ("/schedule", "Schedule", '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>'),
+  "shifts": ("/shifts", "Shifts", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'),
+  "tasks": ("/manage/tasks", "Edit tasks", '<path d="M4 6h16M4 12h16M4 18h10"/>'),
+  "report": ("/report", "Report", '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+  "trucks": ("/trucks", "Trucks", '<path d="M1 7h12v9H1z"/><path d="M13 10h4.5l3.5 3.5V16H13z"/><circle cx="6" cy="18.5" r="1.8"/><circle cx="17.5" cy="18.5" r="1.8"/>'),
+  "rates": ("/hr/rates", "Hourly rates", '<path d="M18 5.5A7.5 7.5 0 1 0 18 18.5M3 10h10M3 14h10"/>'),
+  "operators": ("/admin", "Operators", '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5M17 11h5"/>'),
+  "publish": ("/publish", "Publish tasks", '<path d="M12 5v14M5 12h14"/>'),
+  "photos": ("/photos", "Photos", '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3 2.5L16 11l5 5"/>'),
+} %}
+
+{# `names` comes from DASHBOARD_PAGES in app.py, per role. #}
+{% macro tiles(names) %}
+<div class="card h-100"><div class="card-body">
+  <div class="card-h mb-2">Go to</div>
+  <div class="row g-2">
+    {% for n in names %}{% set href, label, icon = PAGES[n] %}
+    <div class="{{ 'col-4' if names|length > 3 else 'col' }}"><a href="{{ href }}" class="icon-tile icon-tile-sm">{{ svg(icon) }}<span>{{ label }}</span></a></div>
+    {% endfor %}
+  </div>
+</div></div>
+{% endmacro %}
+
+{% macro truck_card(trucks) %}
+<div class="card h-100"><div class="card-body">
+  <div class="d-flex justify-content-between mb-2">
+    <span class="card-h">Trucks</span>
+    <a href="/trucks" class="small">All trucks &rarr;</a>
+  </div>
+  {% for d in trucks %}
+  <div class="row-line flex-wrap">
+    <span>
+      <span class="dot {{ {'done':'bg-success','failed':'bg-danger','uploading':'bg-info'}.get(d.upload_state,'bg-warning') }}"></span>
+      <strong>{{ d.truck_number }}</strong>
+      <span class="text-muted">{{ d.supplier }}</span>
+      {% if d.status != 'completed' %}<span class="badge text-bg-{{ {'waiting':'danger','approved':'primary','rejected':'dark'}.get(d.status,'warning') }}">{{ d.status_label|lower }} {{ d.duration or d.waited }}</span>
+      {% elif d.duration %}<span class="text-muted">{{ d.duration }}</span>{% endif %}
+    </span>
+    <span class="small text-nowrap ms-auto ps-2 {{ 'text-danger' if d.upload_state == 'failed' else 'text-muted' }}">
+      {{ d.created_at|string|truncate(16, True, '', 0) }} ·
+      {% if d.upload_state == 'failed' %}upload failed
+      {% elif d.upload_state == 'done' %}{{ d.photos|length }} photos
+      {% else %}{{ d.photos|length }}/{{ d.expected }} uploading{% endif %}
+    </span>
+  </div>
+  {% else %}
+  <div class="text-muted small">No trucks recorded today.</div>
+  {% endfor %}
+</div></div>
+{% endmacro %}
+
+{# Spell the date the way the operator list does, in the browser's locale. #}
+{% macro date_script() %}
+<script>
+document.getElementById("dash-date").textContent =
+  new Date().toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long" });
+</script>
+{% endmacro %}

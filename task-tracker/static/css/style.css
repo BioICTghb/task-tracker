@@ -305,3 +305,6 @@
 .schedule-chip.weekend { background: #f1f3f5; }
 .schedule-chip-day { font-size: .68rem; opacity: .75; margin-bottom: .1rem; }
 .schedule-chip-shift { font-weight: 600; }
+
+/* On a phone the roster scrolls sideways instead of squeezing names to one letter a line. */
+.schedule-grid thead th + th { min-width: 5.5rem; }

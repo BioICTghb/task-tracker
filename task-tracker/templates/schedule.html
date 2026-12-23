@@ -20,13 +20,13 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
       <div class="small">
         <strong>The roster comes from the master Excel.</strong>
-        Edit it there; it imports every night, and this grid shows what was imported.
+        {% if is_manager %}Edit it there; it{% else %}It{% endif %} is imported every hour, and this grid shows the result.
         {% if last_import %}
           <div class="{{ 'text-danger' if not last_import.ok else 'text-muted' }} mt-1">
             Last import {{ last_import.ran_at }} —
             {{ 'OK' if last_import.ok else 'FAILED / REFUSED' }}: {{ last_import.summary }}
           </div>
-          {% if last_import.warnings %}
+          {% if last_import.warnings and is_manager %}
           <details class="mt-1">
             <summary class="text-warning-emphasis">warnings</summary>
             <pre class="small mb-0">{{ last_import.warnings }}</pre>
@@ -36,6 +36,7 @@
           <div class="text-muted mt-1">No import has run yet.</div>
         {% endif %}
       </div>
+      {% if is_manager %}
       <div class="d-flex gap-2 no-print">
         <form method="post" action="/schedule/import" class="d-inline">
           <input type="hidden" name="dry_run" value="1">
@@ -45,10 +46,13 @@
           <button class="btn btn-primary btn-sm">Import now</button>
         </form>
       </div>
+      {% endif %}
     </div>
   </div>
 </div>
 
+{# HR reads the roster; only managers change how it is imported. #}
+{% if is_manager %}
 {# The columns ARE the roster: a column linked to an account is what pushes shifts
    into that operator's app. Names are matched to the spreadsheet by label. #}
 <details class="mb-3">
@@ -160,6 +164,7 @@
     JV) and stays out of the report's "who's on shift".
   </p>
 </details>
+{% endif %}
 
 <div class="d-flex flex-wrap gap-2 mb-3 small">
   {% for sc in shift_colors|unique(attribute='label') %}

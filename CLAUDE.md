@@ -74,7 +74,8 @@ not affect the live site.
   is a current state, so it shows every unfinished job whenever it began (oldest first,
   with an "Open for" age, ≥7 days in red). Don't re-add a date range to `fetch_started()`.
 - Roles: `manager` + `developer` are manager-level (`MANAGER_ROLES`); `technician` = operator;
-  `hr` sees **only** `/hr/rates` and `/trucks`. `developer` deliberately has access to everything.
+  `hr` sees **only** its start page, `/hr/rates`, `/trucks` and `/schedule`
+  (read-only: import, columns and colours stay manager-level, `SCHEDULE_ROLES`). `developer` deliberately has access to everything.
   Wages are limited to `RATE_ROLES` (`hr` + `developer`) — a plain `manager` cannot see
   them, and rates live in their own `pay_rates` table so they never ride along in
   ordinary user queries or appear on any other page. Nav is gated on the injected
@@ -249,13 +250,17 @@ not affect the live site.
   then trucks, then shortcuts. "Rostered but not clocked in" is matched through
   `schedule_columns.user_id`, **never by name** — a column's label and the account's
   `display_name` are different strings. The alert strip renders only when there is
-  something in it (refused roster import, failed truck upload). Role routing is
-  unchanged: technicians still go to `/tech`, `hr` to `/hr/rates`.
+  something in it (refused roster import, failed truck upload). Technicians go
+  to `/tech`; every other role has a start page on `/`.
+- **Start page per role** (1.13.0): `DASHBOARD_PAGES` in `app.py` lists each role's "Go to"
+  tiles (chosen by the user), drawn by `_dash.html`. A tile must only point at a page that role
+  can open. `manager`/`developer` get `dashboard.html`; `hr`/`transport` get
+  `dashboard_role.html`, with only figures from pages they can open themselves, and no wages.
 - **Truck approval + notifications** (1.10.0): `status` runs waiting → approved → started →
   completed, or waiting → **rejected** (NOT OK: off site, never unloaded, not counted as
   completed; `finished_at`/`finished_by` hold the refusal, and "OK after all" reverses it). `created_at` is the **arrival**, `unload_started_at` the start of unloading
   (NULL = from before this step, then timed from arrival); waiting and unloading are shown
-  as two times. Approvers: `TRUCK_ROLES` (managers, `transport`, which sees only `/trucks`, and `hr`), and
+  as two times. Approvers: `TRUCK_ROLES` (managers, `transport`, which sees only its start page and `/trucks`, and `hr`), and
   anyone with `users.truck_approver`. Unloading is **locked until approved** (409, kept in
   the outbox). Approving itself is online-only, never queued. Status `started` on create is
   1.9 phones' queues; keep accepting it.

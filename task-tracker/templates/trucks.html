@@ -132,19 +132,6 @@ document.querySelectorAll(".answer").forEach((btn) => btn.addEventListener("clic
     row.forEach((b) => { b.disabled = false; });
   }
 }));
-// Keep an open page current: reload once a truck arrives or moves on.
-const seen = { {% for d in in_progress %}{{ d.client_key|tojson }}: {{ d.status|tojson }}, {% endfor %}};
-async function check() {
-  if (document.visibilityState !== "visible" || document.activeElement.tagName === "INPUT") return;
-  try {
-    const res = await fetch("/api/trucks");
-    if (!res.ok) return;
-    const live = (await res.json()).filter((t) => !["completed", "rejected"].includes(t.status));
-    if (live.length !== Object.keys(seen).length
-        || live.some((t) => seen[t.client_key] !== t.status)) location.reload();
-  } catch (e) { /* offline */ }
-}
-setInterval(check, 20000);
-document.addEventListener("visibilitychange", check);
 </script>
+{% set watched = in_progress %}{% include "_truck_watch.html" %}
 {% endblock %}

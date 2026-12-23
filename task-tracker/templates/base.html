@@ -47,8 +47,8 @@
       {% endif %}
     </span>
     <span>
+      {% if is_manager or can_see_trucks %}<a href="/" class="me-3">Home</a>{% endif %}
       {% if is_manager %}
-        <a href="/" class="me-3">Home</a>
         <a href="/manage/tasks" class="me-3">Edit tasks</a>
         <a href="/schedule" class="me-3">Schedule</a>
         <a href="/shifts" class="me-3">Shifts</a>
@@ -56,6 +56,7 @@
         <a href="/report" class="me-3">Report</a>
         <a href="/admin" class="me-3">Operators</a>
       {% endif %}
+      {% if can_see_schedule and not is_manager %}<a href="/schedule" class="me-3">Schedule</a>{% endif %}
       {% if can_see_trucks and not is_manager %}<a href="/trucks" class="me-3">Trucks</a>{% endif %}
       {% if can_edit_rates %}<a href="/hr/rates" class="me-3">Hourly rates</a>{% endif %}
       {# Developer-only view switcher, gated on the REAL role so you can always

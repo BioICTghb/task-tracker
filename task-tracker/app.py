@@ -42,7 +42,7 @@ except Exception:  # HEIC support optional; JPEG/PNG still handled
 BRUSSELS = ZoneInfo("Europe/Brussels")
 
 # App version — bump this on each release. Shown in the footer of every page.
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.13.0"
 
 # Operators who live on site and log rent hours — only they see the Rent button.
 RENT_USERNAMES = {"taras_d", "ivan_d", "sebastian_r", "tomasz_m", "sebastien_p"}
@@ -65,7 +65,7 @@ ROLE_LABELS = {"manager": "Manager", "developer": "Developer", "technician": "Op
                "hr": "HR", "transport": "Transport"}
 
 # Who may open the Trucks page and answer OK or not OK there. 'transport' sees nothing
-# else; HR has it because the laborant uses that login.
+# else but its start page; HR has it because the laborant uses that login.
 TRUCK_ROLES = MANAGER_ROLES | {"transport", "hr"}
 
 # waiting -> approved -> started -> completed, or waiting -> rejected (not OK), which
@@ -76,6 +76,20 @@ TRUCK_STATUS_LABELS = {"waiting": "WAITING FOR APPROVAL", "approved": "READY TO 
 # Who may see and edit the hourly rates. Deliberately NOT every manager: a wage is
 # not operational information, and the fewer logins that can read it the better.
 RATE_ROLES = {"hr", "developer"}
+
+# Who may read the roster. HR only reads: the import, the columns and the colours
+# stay with managers.
+SCHEDULE_ROLES = MANAGER_ROLES | {"hr"}
+
+# The "Go to" tiles on each role's start page (icons and links: _dash.html). Every
+# page listed here must also be open to that role.
+DASHBOARD_PAGES = {
+    "manager": ("schedule", "shifts", "tasks", "report", "trucks"),
+    "hr": ("rates", "schedule", "trucks"),
+    "transport": ("trucks",),
+    "developer": ("schedule", "shifts", "tasks", "report", "trucks", "rates",
+                  "operators", "publish", "photos"),
+}
 
 # What a developer may view the app as. Ordered widest first, which is also the
 # order of the switcher in the nav. Only a developer can pick one of these, and
@@ -416,6 +430,7 @@ def create_app():
                 # not a technician but must not see the operational pages either.
                 "is_manager": role in MANAGER_ROLES,
                 "can_see_trucks": role in TRUCK_ROLES,
+                "can_see_schedule": role in SCHEDULE_ROLES,
                 "can_edit_rates": role in RATE_ROLES}
 
     def rates_required(fn):
@@ -429,7 +444,7 @@ def create_app():
     @app.route("/hr/rates")
     @rates_required
     def hr_rates():
-        """The only page the HR login needs: each operator's hourly rate."""
+        """Each operator's hourly rate."""
         rows = db.query(
             "SELECT u.id, u.display_name, u.on_payroll, p.rate, p.updated_at, p.updated_by "
             "FROM users u LEFT JOIN pay_rates p ON p.user_id = u.id "
@@ -593,17 +608,16 @@ def create_app():
 
     @app.route("/")
     def index():
-        # Role drives the landing page; technicians never see the publish/report side,
-        # and the HR and transport logins go straight to their own page.
+        # Role drives the start page; technicians never see the publish/report side.
         role = effective_role()
         if role == "technician":
             return redirect(url_for("tech_list"))
-        if role == "hr":
-            return redirect(url_for("hr_rates"))
-        if role == "transport":
-            return redirect(url_for("trucks"))
+        if role in ("hr", "transport"):
+            return render_template("dashboard_role.html", pages=DASHBOARD_PAGES[role],
+                                   **role_dashboard_data(role))
         ensure_todays_dailies()
-        return render_template("dashboard.html", **dashboard_data())
+        return render_template("dashboard.html", pages=DASHBOARD_PAGES[role],
+                               **dashboard_data())
 
     @app.route("/publish")
     @manager_required
@@ -681,10 +695,36 @@ def create_app():
             "on_now": shifts["open_now"],
             "missing": missing,
             "rostered_count": len(rostered.get("entries", [])),
-            "trucks": open_truck_rows() + [d for d in truck_rows(today, today)
-                                           if d["status"] in ("completed", "rejected")],
+            "trucks": open_truck_rows() + closed_truck_rows(today, today),
             "alerts": alerts,
         }
+
+    def role_dashboard_data(role):
+        """The HR and transport start pages: trucks for both, plus what HR has to
+        act on. Only figures from pages that role can open itself."""
+        today = today_local()
+        on_site, closed = open_truck_rows(), closed_truck_rows(today, today)
+        waiting = [d for d in on_site if d["status"] == "waiting"]
+        kpis = [{"n": len(waiting), "label": "Waiting for approval",
+                 "style": "bad" if waiting else ""}]
+        if role == "hr":
+            # Off payroll is a decision, a missing rate is a mistake: count only those.
+            missing = db.query(
+                "SELECT COUNT(*) AS n FROM users u LEFT JOIN pay_rates p ON p.user_id=u.id "
+                "WHERE u.role='technician' AND u.active=1 AND u.on_payroll=1 "
+                "AND p.rate IS NULL", one=True)["n"]
+            kpis += [{"n": len(on_site), "label": "Trucks on site", "style": ""},
+                     {"n": len(todays_shift_summary()["entries"]),
+                      "label": "Rostered today", "style": ""},
+                     {"n": missing, "label": "No hourly rate",
+                      "style": "warn" if missing else ""}]
+        else:
+            count = lambda rows, status: sum(d["status"] == status for d in rows)
+            kpis += [{"n": count(on_site, "approved"), "label": "Ready to unload", "style": ""},
+                     {"n": count(on_site, "started"), "label": "Unloading", "style": "warn"},
+                     {"n": count(closed, "completed"), "label": "Done today", "style": "ok"}]
+        return {"today": today, "waiting": waiting, "on_site": on_site, "kpis": kpis,
+                "trucks": on_site + closed}
 
     # ----------------------------------------------------------- operators (admin)
     @app.route("/admin")
@@ -796,8 +836,9 @@ def create_app():
         return starts
 
     @app.route("/schedule")
-    @manager_required
     def schedule():
+        if effective_role() not in SCHEDULE_ROLES:
+            abort(403)
         mo = request.args.get("month")
         try:
             anchor = datetime.strptime(mo, "%Y-%m").date() if mo else now_local().date()
@@ -1513,7 +1554,7 @@ def create_app():
     def tech_list():
         # The home-screen icon always opens /tech; these logins have no job list.
         if effective_role() in ("transport", "hr"):
-            return redirect(url_for("trucks"))
+            return redirect(url_for("index"))
         show_rent = (current_user() or {}).get("username") in RENT_USERNAMES
         return render_template("technician_list.html", show_rent=show_rent)
 
@@ -1757,6 +1798,11 @@ def create_app():
         return with_truck_details(db.query(
             "SELECT * FROM truck_deliveries WHERE status NOT IN ('completed','rejected') ORDER BY created_at"))
 
+    def closed_truck_rows(d_from, d_to):
+        """Trucks finished or refused in a date range."""
+        return [d for d in truck_rows(d_from, d_to)
+                if d["status"] in ("completed", "rejected")]
+
     def truck_dt(value):
         try:
             return datetime.strptime(str(value)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
@@ -1818,8 +1864,7 @@ def create_app():
         d_from, d_to = parse_range()
         return render_template("trucks.html", in_progress=open_truck_rows(),
                                can_approve=can_approve_trucks(),
-                               deliveries=[d for d in truck_rows(d_from, d_to)
-                                           if d["status"] in ("completed", "rejected")],
+                               deliveries=closed_truck_rows(d_from, d_to),
                                d_from=d_from, d_to=d_to,
                                sp_configured=sharepoint.configured())
 
